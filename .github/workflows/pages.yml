@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deploy_first.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,8 +26,17 @@ jobs:
           node-version: 24
       - run: npm test
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: www
+      # The artifacts index can lag a moment behind the upload, which makes
+      # deploy-pages report "Found 0 artifact(s)" on a fast runner; settle first.
+      - run: sleep 15
+      - id: deploy_first
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.deploy_first.outcome == 'failure'
+        run: sleep 30
       - id: deployment
-        uses: actions/deploy-pages@v4
+        if: steps.deploy_first.outcome == 'failure'
+        uses: actions/deploy-pages@v5
