@@ -1,5 +1,7 @@
 # Aerial
 
+**Live:** https://clavum-figendi.github.io/aerial/ · **Android APK:** https://github.com/clavum-figendi/aerial/releases/latest/download/app-debug.apk
+
 A radio that listens along. Play any station and Aerial works out what is on air:
 
 | On air | What Aerial does | Free default | Swap in |
