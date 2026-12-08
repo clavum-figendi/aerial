@@ -1,0 +1,19 @@
+{
+  "name": "aerial-radio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aerial - a radio that listens along: identifies tracks, captions and translates talk, cleans noise, skips ads.",
+  "scripts": {
+    "serve": "npx --yes serve www -l 8080",
+    "test": "node --test test/*.test.js",
+    "android:sync": "cap sync android",
+    "android:debug": "cap sync android && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/core": "^9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1"
+  }
+}

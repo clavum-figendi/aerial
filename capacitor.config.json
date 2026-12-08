@@ -1,0 +1,7 @@
+{
+  "appId": "io.github.aerial.radio",
+  "appName": "Aerial",
+  "webDir": "www",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "allowMixedContent": true }
+}
