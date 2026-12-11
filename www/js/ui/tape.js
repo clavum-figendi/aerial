@@ -34,7 +34,7 @@ export function mountTape(canvas) {
 
   const draw = () => {
     frame = requestAnimationFrame(draw);
-    if (!width || document.hidden) return;
+    if (!width || document.hidden || canvas.checkVisibility?.({ visibilityProperty: true }) === false) return;
     const playing = engine.state === 'playing' || engine.state === 'paused';
     const drift = playing ? (performance.now() - anchor.at) / 1000 : 0;
     const live = anchor.live + Math.min(drift, 0.4);

@@ -8,6 +8,7 @@ import { mountSettings } from './ui/settings.js';
 import { mountPlayer } from './ui/player.js';
 import { runOnboarding } from './ui/onboarding.js';
 import { toast } from './ui/parts.js';
+import { engine } from './audio/engine.js';
 
 const view = $('#view');
 const intro = () => runOnboarding({ onDone: ({ openSettings }) => { location.hash = openSettings ? '#settings' : '#discover'; route(); } });
@@ -28,6 +29,12 @@ function route() {
 }
 
 bus.on('notice', (text) => toast(text));
+// Space plays and pauses from anywhere except while typing or on a control that uses it.
+window.addEventListener('keydown', (event) => {
+  if (event.key !== ' ' || event.target.closest('input, select, textarea, button, a, summary, [role="button"], [role="slider"]')) return;
+  event.preventDefault();
+  engine.toggle();
+});
 window.addEventListener('hashchange', route);
 
 mountPlayer();

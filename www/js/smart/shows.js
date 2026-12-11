@@ -125,10 +125,10 @@ function matchEpisode(episodes, heard) {
   return best;
 }
 
-async function findPodcast(term) {
+async function findPodcast(term, minMatch) {
   const lists = await Promise.allSettled(Object.values(directories).map((search) => search(term)));
   const candidates = lists.flatMap((l) => (l.status === 'fulfilled' ? l.value : [])).filter((c) => c.title);
-  const podcast = bestMatch(candidates, [term], [(c) => c.title], 0.5);
+  const podcast = bestMatch(candidates, [term], [(c) => c.title], minMatch);
   if (!podcast) return null;
   // The same show found in several directories: keep every identifier so any episode source works.
   const same = candidates.filter((c) => similarity(c.title, podcast.title) > 0.9);
@@ -148,7 +148,8 @@ export async function identifyShow({ station, icyText, transcript }) {
   const fromStream = icyText && similarity(icyText, station.name) < 0.6 ? { title: icyText, via: 'stream metadata' } : null;
   const show = scheduled ?? guessed ?? fromStream;
   const term = show?.search ?? show?.title ?? station.name;
-  const podcast = await findPodcast(term).catch(() => null);
+  // With only the station's name to go on, demand a near-exact title so an unrelated podcast is not shown.
+  const podcast = await findPodcast(term, show ? 0.5 : 0.8).catch(() => null);
   if (!show && !podcast) return null;
   if (podcast) {
     podcast.episodes = await episodesOf(podcast);

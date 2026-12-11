@@ -2,7 +2,7 @@
 // and drives recognition, enrichment, captions, translation, programme lookup, noise reduction and
 // ad handling. Publishes one `now` object and announces changes on the bus as `now:<part>`.
 
-import { bus, settings, recents } from '../core/store.js';
+import { bus, settings, recents, heard } from '../core/store.js';
 import { isNative, native } from '../core/net.js';
 import { rms, similarity, normalize } from '../core/util.js';
 import { SOURCES } from '../directory.js';
@@ -11,7 +11,7 @@ import { MetadataWatcher } from '../audio/icy.js';
 import { createClassifier, ContentTracker, dynamicRange } from './classifier.js';
 import { AdTracker, judgeAd, inAdBreak } from './ads.js';
 import { recognize, recognizerEnabled } from './recognize.js';
-import { enrich, sameTrack } from './enrich.js';
+import { enrich, sameTrack, SERVICES } from './enrich.js';
 import { Transcriber } from './stt.js';
 import { translate, translatorInUse } from './translate.js';
 import { identifyShow } from './shows.js';
@@ -28,6 +28,8 @@ const METADATA_LAG = 2;
 const DENOISE_ON_TICKS = 5;
 const DENOISE_MAX_TICKS = 10;
 const MAX_TRANSLATE_FAILURES = 3;
+const MISSES_BEFORE_CLEARING = 2; // unrecognised samples in a row before the last song is taken down
+const HEARD_LINKS = 6;
 
 const blank = (station = null) => ({
   station,
@@ -46,6 +48,8 @@ class Pipeline {
   now = blank();
   #session = 0;
   #watcher = null;
+  #tuned = false;
+  #misses = 0;
   #classify = null;
   #classifying = false;
   #tracker = new ContentTracker();
@@ -77,6 +81,7 @@ class Pipeline {
   constructor() {
     bus.on('engine', (event) => this.#onEngine(event));
     bus.on('tap', (tap) => this.#onTap(tap));
+    bus.on('streammeta', (meta) => this.#onMeta(meta)); // timed tags inside HLS streams
     bus.on('settings', (key) => {
       if (key === 'classifier' || key === 'classifierUrl') this.#loadClassifier();
       if (key === 'denoise' || key === 'denoiseStrength') this.#updateDenoise(true);
@@ -102,7 +107,7 @@ class Pipeline {
 
   #onEngine({ state, station, retrying }) {
     if (state === 'loading' && !retrying) this.#begin(station);
-    else if (state === 'playing' && !this.#watcher) this.#tuneIn();
+    else if (state === 'playing' && !this.#tuned) this.#tuneIn();
     else if (state === 'stopped' || state === 'error') this.#end();
     if (state === 'playing' || state === 'paused') navigator.mediaSession && (navigator.mediaSession.playbackState = state);
   }
@@ -116,7 +121,7 @@ class Pipeline {
     this.#streamAnnouncesTracks = this.#recognizing = this.#recognizerDown = false;
     this.#programme = '';
     this.#lastRecognized = -Infinity;
-    this.#words = this.#noisyTicks = this.#translateFailures = 0;
+    this.#words = this.#noisyTicks = this.#translateFailures = this.#misses = 0;
     this.#showKey = null;
     this.#notices.clear();
     this.#transcriber.reset();
@@ -127,11 +132,19 @@ class Pipeline {
 
   #tuneIn() {
     const { station } = this.now;
+    this.#tuned = true;
     if (station.source === 'rb') SOURCES.rb.reportPlay(station);
-    this.#watcher = new MetadataWatcher(engine.sourceUrl, {
-      onMeta: (meta) => this.#onMeta(meta),
-      onHeaders: (headers) => { this.now.streamInfo = headers; bus.emit('now:info'); },
-    });
+    // HLS carries its metadata as timed tags, delivered by the engine; everything else is polled.
+    if (!station.hls) {
+      this.#watcher = new MetadataWatcher(engine.sourceUrl, {
+        onMeta: (meta) => this.#onMeta(meta),
+        onHeaders: (headers) => {
+          this.now.streamInfo = headers;
+          if (station.source === 'custom' && headers.name) { station.name = headers.name; recents.add(station); } // a pasted address gets its real name
+          bus.emit('now:info');
+        },
+      });
+    }
     if (engine.mode === 'smart') this.#loadClassifier();
     this.#updateDenoise(true);
     this.#announce();
@@ -140,6 +153,7 @@ class Pipeline {
   #end() {
     this.#watcher?.stop();
     this.#watcher = null;
+    this.#tuned = false;
     clearTimeout(this.#talkTimer);
     if (isNative() && this.now.station) native('stop').catch(() => {});
   }
@@ -171,7 +185,7 @@ class Pipeline {
     if (tracker.kind === 'music') {
       if (t - tracker.since >= MUSIC_ENDS_BREAK_SEC) this.#ads.music(tracker.since);
       this.#maybeRecognize(t);
-    }
+    } else if (tracker.kind === 'unknown' && !this.#classify) this.#maybeRecognize(t); // no detector: just try periodically
 
     if (!this.#classify || this.#classifying) return;
     this.#classifying = true;
@@ -215,10 +229,26 @@ class Pipeline {
 
   #setTrack(seed, startedAt) {
     const session = this.#session;
-    this.now.track = enrich(seed, (track) => session === this.#session && this.now.track === track && bus.emit('now:track'));
+    const song = { id: `song:${normalize(`${seed.artist} ${seed.title}`)}`, station: this.now.station.name, at: Date.now() };
+    const remember = (track, fresh) =>
+      heard[fresh ? 'add' : 'update']({
+        ...song, artist: track.artist, title: track.title, artwork: track.artwork ?? '',
+        links: track.links.filter((l) => l.scope === 'track' && SERVICES[l.id][1] === 'listen').slice(0, HEARD_LINKS).map(({ id, url }) => ({ id, url })),
+      });
+    this.now.track = enrich(seed, (track) => {
+      if (session !== this.#session || this.now.track !== track) return;
+      remember(track, false);
+      bus.emit('now:track');
+    });
     this.now.track.startedAt = startedAt; // stream time of the song's first second, when known
+    remember(this.now.track, true);
     bus.emit('now:track');
     this.#announce();
+  }
+
+  /** The listener says what is being skipped is not an advert. */
+  dismissAd() {
+    this.#ads.dismiss(engine.head);
   }
 
   async #maybeRecognize(t) {
@@ -234,7 +264,15 @@ class Pipeline {
     const sampleStart = t + 1 - SAMPLE_SEC;
     try {
       const hit = await recognize(sample);
-      if (session === this.#session && hit && !sameTrack(this.now.track, hit)) this.#setTrack(hit, hit.offsetSec ? sampleStart - hit.offsetSec : null);
+      if (session !== this.#session) return;
+      if (hit) {
+        this.#misses = 0;
+        if (!sameTrack(this.now.track, hit)) this.#setTrack(hit, hit.offsetSec ? sampleStart - hit.offsetSec : null);
+      } else if (++this.#misses >= MISSES_BEFORE_CLEARING && this.now.track) {
+        this.now.track = null; // a different, unknown song is playing now
+        bus.emit('now:track');
+        this.#announce();
+      }
     } catch (error) {
       this.#recognizerDown = true;
       this.#notice(`Song recognition is off for this station: ${error.message}. Add your own key in Settings to lift limits.`, 'recognizer');
@@ -268,6 +306,7 @@ class Pipeline {
     const session = this.#session;
     const text = entry.lines.map((line) => line.text).join(' ');
     this.now.language = entry.language;
+    entry.at = Date.now() - (engine.live - entry.t0) * 1000; // wall-clock time it was said
     entry.adScore = settings.adMode === 'off' ? 0 : await judgeAd(text, entry.language);
     if (session !== this.#session) return;
     this.#ads.speech(entry.t0, entry.t1, entry.adScore);

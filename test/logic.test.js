@@ -81,3 +81,35 @@ test('text helpers', async () => {
   const wav = encodeWav(new Float32Array(160), 16000);
   assert.equal(wav.size, 44 + 320);
 });
+
+test('metadata: dash variants, HLS ID3 tags', async () => {
+  const { parseId3 } = await import('../www/js/audio/icy.js');
+  assert.deepEqual(splitTitle('Björk – Jóga'), { artist: 'Björk', title: 'Jóga' });
+  const frame = (id, text) => { const body = [3, ...new TextEncoder().encode(text)]; return [...id].map((c) => c.charCodeAt(0)).concat([0, 0, 0, body.length, 0, 0], body); };
+  const frames = [...frame('TPE1', 'Nina Simone'), ...frame('TIT2', 'Sinnerman')];
+  const tag = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, frames.length, ...frames]);
+  const meta = parseId3(tag);
+  assert.equal(meta.artist, 'Nina Simone');
+  assert.equal(meta.title, 'Sinnerman');
+  assert.equal(parseId3(new Uint8Array(40)), null);
+});
+
+test('a dismissed advert is removed and wording is ignored for a while', () => {
+  let regions = [];
+  const ads = new AdTracker((r) => (regions = r));
+  ads.speech(100, 108, 0.9);
+  assert.equal(regions.length, 1);
+  ads.dismiss(104);
+  assert.deepEqual(regions, []);
+  ads.speech(108, 116, 0.95);
+  assert.deepEqual(regions, []);
+  ads.speech(400, 408, 0.95);
+  assert.equal(regions.length, 1);
+});
+
+test('catalogue search terms drop edition notes and guests, keep remixes', async () => {
+  globalThis.window ??= globalThis;
+  const { searchTerms } = await import('../www/js/smart/enrich.js');
+  assert.deepEqual(searchTerms({ artist: 'Dua Lipa feat. DaBaby', title: 'Levitating (Radio Edit) [Remastered 2021]' }), { artist: 'Dua Lipa', title: 'Levitating' });
+  assert.equal(searchTerms({ artist: 'Simon & Garfunkel', title: 'Cecilia (Paul Kalkbrenner Remix)' }).title, 'Cecilia (Paul Kalkbrenner Remix)');
+});

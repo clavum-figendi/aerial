@@ -46,8 +46,14 @@ const providers = {
   },
 };
 
-/** Resolves a `classify(pcm16k) → scores` function, or null when classification is switched off. */
-export const createClassifier = () => (settings.classifier === 'off' ? null : providers[settings.classifier]());
+let cached = { key: '', classify: null };
+/** Resolves a `classify(pcm16k) → scores` function (loaded once per configuration), or null when switched off. */
+export function createClassifier() {
+  if (settings.classifier === 'off') return null;
+  const key = `${settings.classifier}|${settings.classifierUrl}`;
+  if (cached.key !== key) cached = { key, classify: providers[settings.classifier]().catch((error) => { cached = { key: '', classify: null }; throw error; }) };
+  return cached.classify;
+}
 
 /** Spread between loud and quiet 20 ms frames, in dB. Clean speech has deep pauses; noisy reception does not. */
 export function dynamicRange(pcm) {

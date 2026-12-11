@@ -59,6 +59,22 @@ const serviceOf = (url) => HOSTS.find(([pattern]) => pattern.test(url))?.[1];
 const link = (id, url, scope = 'track') => safeUrl(url) && { id, url, scope };
 
 const pick = (rows, q, artistOf, titleOf) => bestMatch(rows, [q.artist, q.title], [artistOf, titleOf]);
+/** Like pick, but also recognises a station that sends "Title - Artist"; then `swapped` is set. */
+function pickEitherWay(rows, q, artistOf, titleOf) {
+  const hit = pick(rows, q, artistOf, titleOf);
+  if (hit) return { hit, swapped: false };
+  const reversed = bestMatch(rows, [q.title, q.artist], [artistOf, titleOf], 0.8);
+  return reversed ? { hit: reversed, swapped: true } : null;
+}
+
+const EDITION = /\s*[([][^)\]]*\b(remaster(ed)?|radio edit|single version|album version|original version|explicit|clean|mono|stereo|bonus track)\b[^)\]]*[)\]]/gi;
+const GUESTS = /\s+[([]?\b(feat|ft|featuring)\b\.?\s.*$/i;
+/** What to search for: the song without edition notes or guest credits, which trip up catalogues. */
+export const searchTerms = ({ artist, title }) => ({
+  artist: artist.replace(GUESTS, '').trim() || artist,
+  title: title.replace(EDITION, '').replace(GUESTS, '').trim() || title,
+});
+const lucene = (text) => text.replace(/["\\]/g, '\\$&');
 
 // MusicBrainz allows one request per second per client.
 let mbQueue = Promise.resolve();
@@ -74,7 +90,7 @@ const parseSynced = (lrc) =>
 
 const SOURCES = {
   async musicbrainz(q, update) {
-    const { recordings } = await musicbrainz(`recording?query=${enc(`recording:"${q.title}" AND artist:"${q.artist}"`)}&limit=5`);
+    const { recordings } = await musicbrainz(`recording?query=${enc(`recording:"${lucene(q.title)}" AND artist:"${lucene(q.artist)}"`)}&limit=5`);
     const rec = pick(recordings.filter((r) => r.score >= 80), q, (r) => r['artist-credit']?.map((c) => c.name).join(' '), (r) => r.title);
     if (!rec) return;
     const release = rec.releases?.find((r) => r['release-group']?.['primary-type'] === 'Album') ?? rec.releases?.[0];
@@ -117,7 +133,7 @@ const SOURCES = {
 
   async itunes(q, update) {
     const { results } = await getJSONP(`https://itunes.apple.com/search?${query({ term: `${q.artist} ${q.title}`, entity: 'song', limit: 8 })}`);
-    const hit = pick(results, q, (r) => r.artistName, (r) => r.trackName);
+    const { hit, swapped } = pickEitherWay(results, q, (r) => r.artistName, (r) => r.trackName) ?? {};
     if (!hit) return;
     update({
       album: hit.collectionName,
@@ -128,17 +144,17 @@ const SOURCES = {
       tags: [hit.primaryGenreName],
       links: [link('appleMusic', hit.trackViewUrl)],
     });
-    return hit.trackViewUrl;
+    return { url: hit.trackViewUrl, swapped, artist: hit.artistName, title: hit.trackName };
   },
 
   async deezer(q, update) {
     const { data } = await getJSONP(`https://api.deezer.com/search?${query({ q: `artist:"${q.artist}" track:"${q.title}"`, limit: 8, output: (await relayBase()) ? '' : 'jsonp' })}`);
-    const hit = pick(data, q, (r) => r.artist.name, (r) => r.title);
+    const { hit, swapped } = pickEitherWay(data, q, (r) => r.artist.name, (r) => r.title) ?? {};
     if (!hit) return;
     update({ album: hit.album?.title, durationSec: hit.duration, artwork: hit.album?.cover_xl, preview: hit.preview, artistImage: hit.artist.picture_big, links: [link('deezer', hit.link)] });
     const full = await getJSONP(`https://api.deezer.com/track/${hit.id}${(await relayBase()) ? '' : '?output=jsonp'}`);
     update({ bpm: full.bpm || undefined, isrc: full.isrc, year: full.release_date?.slice(0, 4), explicit: full.explicit_lyrics || undefined });
-    return hit.link;
+    return { url: hit.link, swapped, artist: hit.artist.name, title: hit.title };
   },
 
   async lrclib(q, update) {
@@ -237,6 +253,8 @@ export function allLinks(track) {
 
 const cache = new Map();
 const CACHE_LIMIT = 60;
+const CATALOGUES = ['itunes', 'deezer']; // fast, and able to tell which way round artist and title are
+const CATALOGUE_WAIT_MS = 2500;
 
 /**
  * Starts (or reuses) enrichment for a track. `onUpdate(track)` fires after every source that adds
@@ -247,23 +265,40 @@ export function enrich(seed, onUpdate) {
   let entry = cache.get(key);
   if (!entry) {
     const track = { ...seed, tags: [], sources: [], links: (seed.links ?? []).map((l) => link(l.id, l.url)).filter(Boolean) };
-    entry = { track, listeners: new Set() };
+    entry = { track, listeners: new Set(), finished: false };
     cache.set(key, entry);
     if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
-    const run = (name, job) => {
-      const update = (patch) => {
+    const notify = () => entry.listeners.forEach((fn) => fn(track));
+    const run = (name, job) =>
+      job((patch) => {
         merge(track, patch);
         if (!track.sources.includes(name)) track.sources.push(name);
-        entry.listeners.forEach((fn) => fn(track));
-      };
-      return job(update).catch(() => undefined);
-    };
-    const jobs = Object.fromEntries(Object.entries(SOURCES).map(([name, source]) => [name, run(name, (update) => source(seed, update))]));
-    Promise.all([jobs.itunes, jobs.deezer]).then(([apple, deezer]) => (apple ?? deezer) && run('odesli', (update) => odesli(apple ?? deezer, update)));
-    jobs.lrclib.then(() => track.lyrics || run('lyricsOvh', (update) => lyricsOvh(seed, update)));
-    entry.done = Promise.all(Object.values(jobs)).then(() => entry.listeners.clear());
+        notify();
+      }).catch(() => undefined);
+
+    (async () => {
+      let q = searchTerms(seed);
+      const catalogues = CATALOGUES.map((name) => run(name, (update) => SOURCES[name](q, update)));
+      // Give the catalogues a moment: if the station sends "Title - Artist", they reveal it and
+      // every other source is asked the right way round.
+      const early = await Promise.race([Promise.all(catalogues), sleep(CATALOGUE_WAIT_MS).then(() => [])]);
+      const reversed = early.find((found) => found?.swapped);
+      if (reversed) {
+        Object.assign(track, { artist: reversed.artist, title: reversed.title });
+        q = searchTerms(track);
+        notify();
+      }
+      const rest = Object.keys(SOURCES).filter((name) => !CATALOGUES.includes(name)).map((name) => [name, run(name, (update) => SOURCES[name](q, update))]);
+      const lyrics = Object.fromEntries(rest).lrclib.then(() => track.lyrics || run('lyricsOvh', (update) => lyricsOvh(q, update)));
+      const [apple, deezer] = await Promise.all(catalogues);
+      const platform = (apple ?? deezer)?.url;
+      await Promise.all([lyrics, platform && run('odesli', (update) => odesli(platform, update)), ...rest.map(([, job]) => job)]);
+      entry.finished = true;
+      notify();
+      entry.listeners.clear();
+    })();
   }
-  entry.listeners.add(onUpdate);
+  if (!entry.finished) entry.listeners.add(onUpdate);
   onUpdate(entry.track);
   return entry.track;
 }

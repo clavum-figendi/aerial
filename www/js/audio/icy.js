@@ -1,7 +1,7 @@
 // Reads in-stream metadata (ICY "StreamTitle", Ogg/Vorbis comments) by sampling the stream briefly
 // at intervals instead of holding a second connection open.
 
-import { xfetch } from '../core/net.js';
+import { xfetch, getJSON } from '../core/net.js';
 
 const AD_TITLE = /\b(advert(isement|ising)?s?|commercial( break)?|ad ?break|spot ?block|werbung|werbeblock|publicit[eé]|publicidad|pubblicit[aà]|reclame|sponsor(ed)? message)\b/i;
 const MAX_SCAN = 96 * 1024;
@@ -28,9 +28,12 @@ const VORBIS = { title: ascii('title='), artist: ascii('artist=') };
 /** "Artist - Title" → parts; anything else is kept whole as `title` (often a programme name). */
 export function splitTitle(text) {
   const clean = text.replace(/\s+/g, ' ').trim();
-  const cut = clean.indexOf(' - ');
+  const cut = clean.search(/ [-–—] /);
   return cut > 0 ? { artist: clean.slice(0, cut).trim(), title: clean.slice(cut + 3).trim() } : { artist: '', title: clean };
 }
+
+/** Metadata object from plain now-playing text. */
+const fromText = (text) => ({ ...splitTitle(text), text: text.trim(), ad: AD_TITLE.test(text) ? { durationSec: 0 } : null });
 
 /** Parse an ICY metadata block such as `StreamTitle='A - B';StreamUrl='';adw_ad='true';durationMilliseconds='30000';`. */
 export function parseIcy(block) {
@@ -55,9 +58,45 @@ function parseVorbis(bytes) {
       out[key] = decode(bytes.subarray(at + needle.length, at + needle.length + length));
     }
   }
-  if (!out.title) return null;
-  const text = out.artist ? `${out.artist} - ${out.title}` : out.title;
-  return { artist: out.artist ?? '', title: out.title, text, ad: AD_TITLE.test(text) ? { durationSec: 0 } : null };
+  return out.title ? fromText(out.artist ? `${out.artist} - ${out.title}` : out.title) : null;
+}
+
+/** Timed ID3 tag from an HLS segment → metadata (TIT2 title, TPE1 artist), or null. */
+export function parseId3(bytes) {
+  if (bytes.length < 20 || bytes[0] !== 0x49 || bytes[1] !== 0x44 || bytes[2] !== 0x33) return null;
+  const syncsafe = (at) => ((bytes[at] & 0x7f) << 21) | ((bytes[at + 1] & 0x7f) << 14) | ((bytes[at + 2] & 0x7f) << 7) | (bytes[at + 3] & 0x7f);
+  const plain = (at) => new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0);
+  const end = Math.min(bytes.length, 10 + syncsafe(6));
+  const frames = {};
+  for (let at = 10; at + 10 <= end; ) {
+    const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+    const size = bytes[3] >= 4 ? syncsafe(at + 4) : plain(at + 4);
+    if (!size || !/^[A-Z0-9]{4}$/.test(id)) break;
+    if (id === 'TIT2' || id === 'TPE1') {
+      const encoding = ['iso-8859-1', 'utf-16', 'utf-16be', 'utf-8'][bytes[at + 10]] ?? 'utf-8';
+      frames[id] = new TextDecoder(encoding).decode(bytes.subarray(at + 11, at + 10 + size)).replace(/\0+$/, '').trim();
+    }
+    at += 10 + size;
+  }
+  return frames.TIT2 ? fromText(frames.TPE1 ? `${frames.TPE1} - ${frames.TIT2}` : frames.TIT2) : null;
+}
+
+/**
+ * Now-playing text from the server's public status page (Icecast JSON, SHOUTcast v2), for streams
+ * that carry no in-band metadata or hide it from web pages.
+ */
+export async function sampleStatus(url, signal) {
+  const { origin, pathname, searchParams } = new URL(url);
+  const icecast = await getJSON(`${origin}/status-json.xsl`, { signal }).catch(() => null);
+  const mounts = [icecast?.icestats?.source].flat().filter(Boolean);
+  const mount = mounts.find((m) => m.listenurl?.endsWith(pathname)) ?? (mounts.length === 1 ? mounts[0] : null);
+  if (mount) {
+    const text = mount.artist && mount.title ? `${mount.artist} - ${mount.title}` : mount.title ?? mount.yp_currently_playing ?? '';
+    return { meta: text ? fromText(text) : null, headers: { name: mount.server_name ?? '', genre: mount.genre ?? '', description: mount.server_description ?? '', url: mount.server_url ?? '' } };
+  }
+  const sid = searchParams.get('sid') ?? pathname.match(/\/stream\/(\d+)/)?.[1] ?? 1;
+  const stats = await getJSON(`${origin}/stats?json=1&sid=${sid}`, { signal });
+  return { meta: stats.songtitle ? fromText(stats.songtitle) : null, headers: { name: stats.servertitle ?? '', genre: stats.servergenre ?? '', description: '', url: stats.serverurl ?? '' } };
 }
 
 /** One sampling pass. Resolves { meta, headers } (meta is null if the stream carries none). */
@@ -98,7 +137,13 @@ export async function sampleMetadata(url, signal) {
   }
 }
 
-/** Polls a stream for metadata; calls onMeta only when the text changes, onHeaders once. */
+const SWITCH_AFTER = 2; // empty or failed samples before trying the status page instead
+const GIVE_UP_AFTER = 4;
+
+/**
+ * Polls for now-playing metadata: in-band first, the server's status page when the stream carries
+ * none. Calls onMeta only when the text changes, onHeaders once.
+ */
 export class MetadataWatcher {
   constructor(url, { onMeta, onHeaders, onUnavailable, intervalMs = 12000 }) {
     Object.assign(this, { url, onMeta, onHeaders, onUnavailable, intervalMs });
@@ -108,18 +153,21 @@ export class MetadataWatcher {
   }
 
   async run() {
-    let failures = 0;
+    let sample = sampleMetadata;
+    let misses = 0;
     let sentHeaders = false;
     while (!this.abort.signal.aborted) {
-      try {
-        const { meta, headers } = await sampleMetadata(this.url, AbortSignal.any([this.abort.signal, AbortSignal.timeout(10000)]));
-        failures = 0;
-        if (!sentHeaders) { sentHeaders = true; this.onHeaders?.(headers); }
-        if (meta && meta.text !== this.last) { this.last = meta.text; this.onMeta(meta); }
-      } catch {
-        if (this.abort.signal.aborted) return;
-        if (++failures >= 3) return this.onUnavailable?.();
-      }
+      const result = await sample(this.url, AbortSignal.any([this.abort.signal, AbortSignal.timeout(10000)])).catch(() => null);
+      if (this.abort.signal.aborted) return;
+      if (result && !sentHeaders && Object.values(result.headers).some(Boolean)) { sentHeaders = true; this.onHeaders?.(result.headers); }
+      if (result?.meta) {
+        misses = 0;
+        if (result.meta.text !== this.last) { this.last = result.meta.text; this.onMeta(result.meta); }
+      } else if (++misses >= SWITCH_AFTER && sample === sampleMetadata) {
+        sample = sampleStatus;
+        misses = 0;
+        continue;
+      } else if (misses >= GIVE_UP_AFTER) return this.onUnavailable?.();
       await new Promise((resolve) => {
         const timer = setTimeout(resolve, this.intervalMs);
         this.abort.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });

@@ -52,6 +52,7 @@ export const inAdBreak = (regions, t) => regions.some(([start, end]) => t >= sta
 
 const ICY_LAG = 2; // metadata is sampled slightly behind the audio it describes
 const MAX_BREAK = 360;
+const DISMISS_QUIET_SEC = 240;
 const KEEP = 12;
 
 /** Maintains the list of ad regions [start, end|null] in stream seconds. */
@@ -61,6 +62,7 @@ export class AdTracker {
   #pending = null; // start of a "maybe" excerpt that precedes a confirmed one
   #clean = 0;
   #cleanFrom = 0;
+  #trustSpeechFrom = 0; // after the listener overrules a detection, wording is ignored for a while
 
   constructor(onChange) {
     this.onChange = onChange;
@@ -91,7 +93,16 @@ export class AdTracker {
     else if (this.#open?.source === 'metadata') this.#end(Math.max(0, t - ICY_LAG));
   }
 
+  /** The listener says the break around `at` is not an advert: drop it and stop second-guessing for a while. */
+  dismiss(at) {
+    this.regions = this.regions.filter(([start, end]) => !(at >= start - 5 && at < (end ?? Infinity)));
+    this.#open = this.#pending = null;
+    this.#trustSpeechFrom = at + DISMISS_QUIET_SEC;
+    this.onChange(this.regions);
+  }
+
   speech(t0, t1, score) {
+    if (t0 < this.#trustSpeechFrom) return;
     const confirm = 0.8 - 0.5 * settings.adSensitivity;
     if (score >= confirm) {
       this.#begin(this.#pending ?? t0, 'speech');

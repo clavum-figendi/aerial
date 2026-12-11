@@ -6,11 +6,12 @@ import { langName } from '../core/util.js';
 import { chat } from './llm.js';
 import { speechWorker } from './stt.js';
 
-/** Provider actually in use. "auto": Whisper itself when the target is English and speech runs on-device, else MyMemory. */
+/**
+ * Provider in use. "auto" resolves to Whisper's own translation when the target is English and
+ * speech runs on-device; otherwise it stays "auto", meaning the free chain in `translate` below.
+ */
 export const translatorInUse = () =>
-  settings.translator !== 'auto' ? settings.translator
-  : settings.targetLang === 'en' && settings.stt === 'local' ? 'whisper'
-  : 'mymemory';
+  settings.translator === 'auto' && settings.targetLang === 'en' && settings.stt === 'local' ? 'whisper' : settings.translator;
 
 /** Split at sentence ends into pieces no longer than `limit` characters. */
 function pieces(text, limit) {
@@ -27,7 +28,18 @@ function pieces(text, limit) {
   return out;
 }
 
+const builtIn = new Map(); // "from>to" → Translator
 const providers = {
+  /** The browser's own on-device translator (Chrome's Translator API). */
+  async browser(text, from, to) {
+    if (!('Translator' in globalThis)) throw new Error('This browser has no built-in translator');
+    const pair = `${from}>${to}`;
+    if (!builtIn.has(pair)) {
+      builtIn.set(pair, globalThis.Translator.create({ sourceLanguage: from, targetLanguage: to }).catch((error) => { builtIn.delete(pair); throw error; }));
+    }
+    return (await builtIn.get(pair)).translate(text);
+  },
+
   /** Free, keyless (about 5,000 characters a day; 50,000 with an email address). 500 bytes per request. */
   async mymemory(text, from, to) {
     const parts = await Promise.all(
@@ -56,6 +68,24 @@ const providers = {
   },
 };
 
-/** Whisper translates while transcribing; for text that did not come that way, MyMemory stands in. */
-export const translate = (text, from, to = settings.targetLang) =>
-  providers[translatorInUse() === 'whisper' ? 'mymemory' : translatorInUse()](text, from, to);
+// Free chain for "auto": the browser's built-in translator where it exists (on-device, unlimited),
+// then MyMemory (keyless, small daily allowance), then a model downloaded to this device.
+const AUTO_CHAIN = ['browser', 'mymemory', 'local'];
+const RETRY_AFTER_MS = 15 * 60 * 1000;
+const failedAt = new Map();
+
+export async function translate(text, from, to = settings.targetLang) {
+  const chosen = translatorInUse();
+  if (chosen !== 'auto' && chosen !== 'whisper') return providers[chosen](text, from, to);
+  let lastError = new Error('No translator available');
+  for (const name of AUTO_CHAIN) {
+    if (Date.now() - failedAt.get(name) < RETRY_AFTER_MS) continue;
+    try {
+      return await providers[name](text, from, to);
+    } catch (error) {
+      failedAt.set(name, Date.now());
+      lastError = error;
+    }
+  }
+  throw lastError;
+}

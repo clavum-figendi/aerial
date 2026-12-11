@@ -23,7 +23,8 @@ export const viaRelay = async (url) => {
   return base ? base + encodeURIComponent(url) : '';
 };
 
-const blockedOrigins = new Set();
+const blockedOrigins = new Map(); // origin → time it last refused a direct request
+const BLOCK_MEMORY_MS = 10 * 60 * 1000;
 const DEFAULT_TIMEOUT = 15000;
 
 /** fetch() that falls back to the relay when the direct request is blocked. `cors:false` skips the direct try. */
@@ -31,12 +32,13 @@ export async function xfetch(url, { cors = true, timeout = DEFAULT_TIMEOUT, ...i
   init.signal ??= AbortSignal.timeout(timeout);
   const origin = new URL(url).origin;
   const mixed = location.protocol === 'https:' && url.startsWith('http:');
-  if (cors && !mixed && !blockedOrigins.has(origin)) {
+  if (cors && !mixed && !(Date.now() - blockedOrigins.get(origin) < BLOCK_MEMORY_MS)) {
     try {
       return await fetch(url, init);
     } catch (error) {
       if (init.signal.aborted) throw error;
-      blockedOrigins.add(origin);
+      // A failed fetch is either CORS or the network; only remember it as CORS while online, and not forever.
+      if (navigator.onLine !== false) blockedOrigins.set(origin, Date.now());
     }
   }
   const relayed = await viaRelay(url);

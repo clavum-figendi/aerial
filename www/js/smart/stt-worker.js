@@ -58,6 +58,24 @@ const translator = (model) =>
     return mt;
   });
 
+const MULTILINGUAL = 'Xenova/m2m100_418M';
+const noPairModel = new Set();
+/**
+ * "auto" prefers a small single-pair model (Opus-MT, about 80 MB) and falls back to one multilingual
+ * model for pairs that have none. Resolves [translate function, options for the call].
+ */
+async function translatorFor(model, from, to) {
+  const pair = `${from}-${to}`;
+  if (model === 'auto' && !noPairModel.has(pair)) {
+    try {
+      return [await translator(`Xenova/opus-mt-${pair}`), {}];
+    } catch {
+      noPairModel.add(pair);
+    }
+  }
+  return [await translator(model === 'auto' ? MULTILINGUAL : model), { src_lang: from, tgt_lang: to }];
+}
+
 /** Whisper's own language ID: one decoder step after <|startoftranscript|>, best language token wins. */
 async function detectLanguage(asr, audio) {
   const { input_features } = await asr.processor(audio);
@@ -114,10 +132,18 @@ async function diarize(audio, segments, { model, device, threshold }) {
 
 const ops = {
   async transcribe({ audio, model, device, language, alsoEnglish, diarization }) {
+    const auto = device === 'auto';
     device = await pickDevice(device);
-    const asr = await whisper(model, device);
-    language ||= await detectLanguage(asr, audio);
-    const { chunks } = await asr(audio, { language, task: 'transcribe', return_timestamps: true });
+    let asr, chunks;
+    try {
+      asr = await whisper(model, device);
+      language ||= await detectLanguage(asr, audio);
+      ({ chunks } = await asr(audio, { language, task: 'transcribe', return_timestamps: true }));
+    } catch (error) {
+      if (!auto || device !== 'webgpu') throw error;
+      gpu = Promise.resolve('wasm'); // the graphics path failed on this device: use the processor from now on
+      return ops.transcribe({ audio, model, device: 'auto', language, alsoEnglish, diarization });
+    }
     const duration = audio.length / RATE;
     let segments = chunks
       .map(({ timestamp: [start, end], text }) => ({ start, end: end ?? duration, text: text.trim() }))
@@ -132,7 +158,8 @@ const ops = {
   },
 
   async translate({ text, from, to, model }) {
-    const [{ translation_text }] = await (await translator(model))(text, { src_lang: from, tgt_lang: to });
+    const [run, options] = await translatorFor(model, from, to);
+    const [{ translation_text }] = await run(text, options);
     return translation_text;
   },
 

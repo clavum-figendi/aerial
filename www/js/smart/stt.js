@@ -4,7 +4,7 @@
 
 import { bus, settings } from '../core/store.js';
 import { xfetch } from '../core/net.js';
-import { encodeWav, langCode } from '../core/util.js';
+import { encodeWav, langCode, rms } from '../core/util.js';
 
 const RATE = 16000;
 const MIN_SEC = 6;
@@ -14,6 +14,7 @@ const FRAME = 480; // 30 ms
 const PAUSE_RATIO = 0.1; // a frame this much quieter than the chunk average counts as a pause
 const MAX_BACKLOG = 3;
 const REDETECT_EVERY = 8;
+const SILENCE_RMS = 0.004; // Whisper invents text for near-silence, so such chunks are not sent
 
 let worker;
 let seq = 0;
@@ -121,6 +122,7 @@ export class Transcriber {
     this.#buffer.copyWithin(0, length, this.#fill);
     this.#fill -= length;
     this.#start = job.t1;
+    if (rms(audio) < SILENCE_RMS) return;
     this.#jobs.push(job);
     if (this.#jobs.length > MAX_BACKLOG) {
       this.#jobs.shift();

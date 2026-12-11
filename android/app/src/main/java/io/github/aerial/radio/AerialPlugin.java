@@ -63,12 +63,23 @@ public class AerialPlugin extends Plugin {
     }
 
     private void startService(PluginCall call) {
-        Context context = getContext();
-        context.startForegroundService(
-            new Intent(context, PlaybackService.class)
-                .putExtra(PlaybackService.EXTRA_TITLE, call.getString("title", "Aerial"))
-                .putExtra(PlaybackService.EXTRA_TEXT, call.getString("text", ""))
-        );
+        String title = call.getString("title", "Aerial");
+        String text = call.getString("text", "");
+        PlaybackService service = PlaybackService.running;
+        if (service != null) {
+            service.update(title, text);
+        } else {
+            Context context = getContext();
+            try {
+                context.startForegroundService(
+                    new Intent(context, PlaybackService.class).putExtra(PlaybackService.EXTRA_TITLE, title).putExtra(PlaybackService.EXTRA_TEXT, text)
+                );
+            } catch (IllegalStateException e) {
+                // Android refuses to start a foreground service from the background; playback continues without it.
+                call.reject("Background playback service could not start: " + e.getMessage(), e);
+                return;
+            }
+        }
         call.resolve();
     }
 

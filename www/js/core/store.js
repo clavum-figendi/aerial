@@ -29,7 +29,8 @@ const write = (key, value) => {
 
 export const DEFAULTS = Object.freeze({
   onboarded: false,
-  targetLang: (navigator.language || 'en').slice(0, 2).toLowerCase(),
+  targetLang: { nb: 'no', fil: 'tl', jv: 'jw' }[(navigator.language || 'en').split('-')[0].toLowerCase()] ?? (navigator.language || 'en').split('-')[0].toLowerCase(),
+  volume: 1,
   relay: '',
   // Time-shift buffer
   bufferSec: 15,
@@ -76,7 +77,7 @@ export const DEFAULTS = Object.freeze({
   myMemoryEmail: '',
   libreUrl: '',
   libreKey: '',
-  translateModel: 'Xenova/m2m100_418M',
+  translateModel: 'auto',
   translatorUrl: '',
   // Optional language model (any OpenAI-compatible endpoint)
   llmUrl: '',
@@ -117,7 +118,20 @@ function list(key, limit) {
     toggle(station) {
       this.has(station) ? this.remove(station) : this.add(station);
     },
+    /** Replace a stored item in place (same id), keeping its position. */
+    update(item) {
+      const at = items.findIndex((s) => sameStation(s, item));
+      if (at < 0) return;
+      items = items.with(at, item);
+      save();
+    },
+    clear() {
+      items = [];
+      save();
+    },
   };
 }
 export const favourites = list('aerial.favourites', 500);
 export const recents = list('aerial.recents', 30);
+/** Songs identified while listening: { id, artist, title, artwork, station, at, links[] }. */
+export const heard = list('aerial.heard', 300);

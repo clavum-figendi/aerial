@@ -47,11 +47,11 @@ const SCHEMA = [
     ['diarizeThreshold', 'Same-speaker similarity', 'range', { min: 0.5, max: 0.95, step: 0.01, show: () => settings.diarize, help: 'Higher splits voices more readily; lower merges them.' }],
   ]],
   ['Translation', 'Which translator turns captions into your language', false, [
-    ['translator', 'Translator', 'select', { options: [['auto', 'Automatic'], ['whisper', 'Whisper (into English only)'], ['mymemory', 'MyMemory'], ['libre', 'LibreTranslate'], ['llm', 'Language model'], ['local', 'On this device'], ['custom', 'Your own service']], help: 'Automatic uses Whisper itself when your language is English and speech runs on this device, and MyMemory (free, no account) otherwise.' }],
+    ['translator', 'Translator', 'select', { options: [['auto', 'Automatic'], ['whisper', 'Whisper (into English only)'], ['browser', "This browser's built-in translator"], ['mymemory', 'MyMemory'], ['libre', 'LibreTranslate'], ['llm', 'Language model'], ['local', 'On this device'], ['custom', 'Your own service']], help: "Automatic uses Whisper itself when your language is English and speech runs on this device. Otherwise it tries the browser's built-in translator, then MyMemory (free, small daily allowance), then a model downloaded to this device." }],
     ['myMemoryEmail', 'MyMemory email', 'text', { show: is('translator', 'auto', 'mymemory'), help: 'Optional. Raises the free daily allowance from about 5,000 to 50,000 characters.' }],
     ['libreUrl', 'LibreTranslate address', 'text', { show: is('translator', 'libre'), placeholder: 'https://libretranslate.com' }],
     ['libreKey', 'LibreTranslate key', 'secret', { show: is('translator', 'libre') }],
-    ['translateModel', 'Translation model', 'text', { show: is('translator', 'local'), help: 'A multilingual translation model for Transformers.js that takes two-letter language codes. The default is a download of roughly 400 MB.' }],
+    ['translateModel', 'Translation model', 'text', { show: is('translator', 'local', 'auto'), help: 'auto picks a small model for the language pair (about 80 MB) and falls back to one multilingual model (roughly 400 MB). Or name any Transformers.js translation model that takes two-letter language codes.' }],
     ['translatorUrl', 'Service address', 'text', { show: is('translator', 'custom'), help: 'Receives POST JSON { text, source, target }. Reply with { translation }.' }],
   ]],
   ['Detection', 'How content and adverts are recognised', false, [

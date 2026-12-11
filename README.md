@@ -8,7 +8,7 @@ A radio that listens along. Play any station and Aerial works out what is on air
 | --- | --- | --- | --- |
 | Music | Names the track; gathers album, year, label, tempo, ISRC, tags, artwork, 30 s preview, synced lyrics, artist background, and links on every platform | Stream metadata, then AudD keyless trial; MusicBrainz, Cover Art Archive, iTunes, Deezer, Odesli (Spotify, YouTube, Tidal, Bandcamp, SoundCloud…), LRCLIB, lyrics.ovh, Mixcloud, Wikidata/Wikipedia | AudD token, ACRCloud, your own recogniser; Last.fm, Discogs, Genius keys |
 | Talk, news, podcasts | Live captions with speakers told apart; names the programme; finds it as a podcast with downloadable episodes | Whisper + WavLM speaker embeddings on-device (Transformers.js, WebGPU or WASM); station schedule markup, Apple Podcasts, fyyd | Any Whisper model, any OpenAI-compatible speech API (Groq, OpenAI, local), your own endpoint; Podcast Index; a language model |
-| Foreign language | Transcribes and translates live | Whisper's own translation into English, MyMemory for other languages | LibreTranslate, a language model, on-device M2M100, your own endpoint |
+| Foreign language | Transcribes and translates live | Whisper's own translation into English; for other languages the browser's built-in translator where present, then MyMemory, then a small on-device model | LibreTranslate, a language model, any Transformers.js translation model, your own endpoint |
 | Noisy reception | Spectral noise reduction, switched on only when hiss/static is detected | Built in (audio worklet) | Strength, always/never |
 | Adverts | Skips what the delay buffer allows, silences the rest | Ad-server markers in stream metadata, plus wording of the live transcript | A language model as judge; sensitivity; mute instead of skip |
 
@@ -17,6 +17,10 @@ Content detection (music / talk / noise) runs once a second with YAMNet on-devic
 The player's tape shows the last minute of the broadcast, coloured by what was heard. Aerial plays a few
 seconds behind live (15 s by default) so adverts can be cut before you hear them and captions stay in step;
 the same buffer gives pause, rewind and "go live".
+
+Also in the box: a history of every song identified (Library), transcript export, a sleep timer, a
+"not an advert" override, 30-second previews, favourites and recents, lock-screen controls, and stations
+popular in your country as the starting list.
 
 ## Put it on GitHub Pages
 
@@ -58,6 +62,11 @@ The app is the same web code in a Capacitor shell with two native additions (`an
 - **On-device models download on first use** (Whisper base ≈ 80 MB, speaker model ≈ 95 MB, YAMNet ≈ 4 MB plus
   runtimes) from the Hugging Face, jsDelivr and Google CDNs, then stay cached. Phones without WebGPU
   transcribe on the CPU; pick `whisper-tiny` or a hosted speech API if captions fall behind.
+- **Free translation has a ceiling.** MyMemory's keyless allowance covers only a few minutes of continuous
+  talk a day; when it runs out Aerial switches to an on-device model (a one-time download of about 80 MB
+  per language pair). Chrome's built-in translator, where available, has no such limit.
+- **Track info comes from three places**, tried in order: metadata inside the stream, the server's public
+  status page (Icecast/SHOUTcast), then listen-and-match. HLS streams use their timed tags.
 - **AudD without a token** is a small daily trial; Aerial turns recognition off for the station when it is
   refused and says so.
 
@@ -65,7 +74,8 @@ The app is the same web code in a Capacitor shell with two native additions (`an
 
 Verified here: the unit tests (`npm test`: buffer, skip/mute, pause, denoiser, tap, metadata parsing, ad
 logic, content tracking); the whole app in headless Chrome against a synthetic stream with every outside
-service mocked; the relay server compiled and exercised as plain Java.
+service mocked (smart and basic mode, buffer fill, pause/resume, reconnect after a dropped stream,
+translation fallback, advert skip and override); the relay server compiled and exercised as plain Java.
 
 Not verified here (no network access to them from the build sandbox): real stations and the live third-party
 APIs, real model downloads and inference, and the Android Gradle build. Expect to shake out details there;

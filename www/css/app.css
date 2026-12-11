@@ -180,6 +180,17 @@ select.field { appearance: none; background-image: linear-gradient(45deg, transp
 .station .spec { color: var(--muted); font-size: 0.8rem; font-variation-settings: var(--narrow); display: flex; align-items: center; gap: 4px; }
 .more { display: block; margin: 22px auto 0; }
 
+.linkbtn { color: var(--lamp); font-weight: 600; font-size: 0.88rem; text-decoration: underline; text-underline-offset: 3px; padding: 2px 0; }
+.section-title .linkbtn { margin-left: 10px; }
+.song { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 10px 6px; border-bottom: 1px solid var(--line); }
+.song .art { width: 48px; height: 48px; border-radius: var(--r-s); font-size: 1.3rem; }
+.song h3 { font-size: 1.05rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song p { color: var(--muted); font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song .links a { padding: 5px 10px; font-size: 0.84rem; }
+@media (max-width: 560px) { .song { grid-template-columns: 48px minmax(0, 1fr); } .song .links { grid-column: 2; } }
+.pane-tools { display: flex; gap: 16px; justify-content: flex-end; margin-bottom: 10px; }
+.p-head a { color: var(--muted); }
+
 /* ---------- player ---------- */
 
 .p-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; }

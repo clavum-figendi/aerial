@@ -24,6 +24,8 @@ public class PlaybackService extends Service {
     private static final int NOTIFICATION_ID = 1;
 
     static volatile Runnable onStop;
+    /** The running service, so later updates only refresh the notification (no new start from the background). */
+    static volatile PlaybackService running;
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -43,14 +45,12 @@ public class PlaybackService extends Service {
         wifiLock.acquire();
     }
 
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || ACTION_STOP.equals(intent.getAction())) {
-            Runnable listener = onStop;
-            if (listener != null) listener.run();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
+    /** Refresh the text of the ongoing notification. */
+    void update(String title, String text) {
+        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, build(title, text));
+    }
+
+    private Notification build(String title, String text) {
         PendingIntent open = PendingIntent.getActivity(
             this,
             0,
@@ -63,10 +63,10 @@ public class PlaybackService extends Service {
             new Intent(this, PlaybackService.class).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
-        Notification notification = new Notification.Builder(this, CHANNEL)
+        return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_aerial)
-            .setContentTitle(intent.getStringExtra(EXTRA_TITLE))
-            .setContentText(intent.getStringExtra(EXTRA_TEXT))
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -76,6 +76,18 @@ public class PlaybackService extends Service {
                 new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_stop), getString(R.string.stop), stop).build()
             )
             .build();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || ACTION_STOP.equals(intent.getAction())) {
+            Runnable listener = onStop;
+            if (listener != null) listener.run();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        Notification notification = build(intent.getStringExtra(EXTRA_TITLE), intent.getStringExtra(EXTRA_TEXT));
+        running = this;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
@@ -86,6 +98,7 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        running = null;
         if (wifiLock.isHeld()) wifiLock.release();
         if (wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();

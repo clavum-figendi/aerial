@@ -7,7 +7,9 @@ import { SOURCES, PAGE_SIZE, customStation } from '../directory.js';
 import { engine } from '../audio/engine.js';
 import { stationRow, stationEvents, toast } from './parts.js';
 
-const state = { source: 'rb', q: '', countrycode: '', language: '', tag: '', page: 0, stations: [], more: false, loading: false, error: null, request: 0 };
+// Starts with what is popular where the listener is (from the browser's region), which they can clear.
+const region = (() => { try { return new Intl.Locale(navigator.language).region ?? ''; } catch { return ''; } })();
+const state = { source: 'rb', q: '', countrycode: region, language: '', tag: '', page: 0, stations: [], more: false, loading: false, error: null, request: 0 };
 let root = null;
 
 async function load(reset) {
