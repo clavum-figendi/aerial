@@ -22,6 +22,10 @@ Also in the box: a history of every song identified (Library), transcript export
 "not an advert" override, 30-second previews, favourites and recents, lock-screen controls, and stations
 popular in your country as the starting list.
 
+Search your Library by station, genre, artist or song. Aerial keeps up to 300 identified songs on this
+device. Search covers the full history, including older songs below the first 60. While a station is
+connecting, press the square stop button or Space to cancel tuning.
+
 ## Put it on GitHub Pages
 
 1. Push this repository to GitHub.

@@ -36,7 +36,9 @@ class Engine {
   #ctx; #gainNode; #node; #source; #audio; #hls;
   #session = 0;
   #retries = 0;
-  #connecting = false;
+  #connecting = null;
+  #initializing;
+  #pending;
   #parked = false; // paused long enough (or dropped while paused) that the connection was let go
   #parkTimer = 0;
   #watchdog = 0;
@@ -57,14 +59,20 @@ class Engine {
   }
 
   async #graph() {
-    if (!this.#ctx) {
-      this.#ctx = new AudioContext({ latencyHint: 'playback' });
-      await this.#ctx.audioWorklet.addModule(new URL('./worklet.js', import.meta.url));
-      this.#gainNode = this.#ctx.createGain();
-      this.#gainNode.gain.value = settings.volume;
-      this.#gainNode.connect(this.#ctx.destination);
+    if (!this.#initializing) {
+      const ctx = new AudioContext({ latencyHint: 'playback' });
+      this.#ctx = ctx;
+      this.#initializing = ctx.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)).then(() => {
+        this.#gainNode = ctx.createGain();
+        this.#gainNode.gain.value = settings.volume;
+        this.#gainNode.connect(ctx.destination);
+      }).catch((error) => {
+        this.#initializing = null;
+        ctx.close().catch(() => {});
+        throw error;
+      });
     }
-    await this.#ctx.resume();
+    await Promise.all([this.#initializing, this.#ctx.resume()]);
     return this.#ctx;
   }
 
@@ -99,6 +107,9 @@ class Engine {
     audio.preload = 'auto';
     let source = null;
     let player = null;
+    const signal = this.#pending.signal;
+    let timer;
+    let cancel;
     try {
       if (cors) {
         audio.crossOrigin = 'anonymous';
@@ -108,7 +119,9 @@ class Engine {
         audio.volume = settings.volume;
       }
       const started = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Timed out connecting to the stream')), START_TIMEOUT);
+        timer = setTimeout(() => reject(new Error('Timed out connecting to the stream')), START_TIMEOUT);
+        cancel = () => reject(signal.reason);
+        signal.addEventListener('abort', cancel, { once: true });
         const done = (settle, value) => { clearTimeout(timer); settle(value); };
         audio.addEventListener('playing', () => done(resolve), { once: true });
         audio.addEventListener('error', () => done(reject, new Error(audio.error?.message || 'The stream could not be loaded')), { once: true });
@@ -116,7 +129,9 @@ class Engine {
       started.catch(() => {}); // also awaited below; this keeps an early exit from leaving it unhandled
 
       // Safari plays HLS natively but cannot hand it to Web Audio, so hls.js is used wherever it runs.
-      const Hls = this.station.hls ? (await import(HLS_URL).catch(() => null))?.default : null;
+      const useHls = this.station.hls && (cors || !audio.canPlayType('application/vnd.apple.mpegurl'));
+      const Hls = useHls ? (await Promise.race([import(HLS_URL).catch(() => null), started]))?.default : null;
+      signal.throwIfAborted();
       if (Hls?.isSupported()) {
         player = new Hls(relay ? { xhrSetup: (xhr, target) => xhr.open('GET', relay + encodeURIComponent(target), true) } : {});
         player.on(Hls.Events.ERROR, (_, data) => data.fatal && audio.dispatchEvent(new Event('error')));
@@ -145,27 +160,34 @@ class Engine {
       audio.removeAttribute('src');
       audio.load();
       throw error;
+    } finally {
+      clearTimeout(timer);
+      if (cancel) signal.removeEventListener('abort', cancel);
     }
   }
 
   async play(station) {
     const session = ++this.#session;
     this.#teardown();
+    this.#pending = new AbortController();
     this.station = station;
     this.mode = 'smart';
     this.#retries = 0;
     this.#set('loading');
     // The context must be created/resumed inside the user gesture that started playback.
-    const ctx = await this.#graph().catch(() => null);
-    await this.#connect(session, ctx);
+    await this.#connect(session, this.#graph().catch(() => null));
   }
 
-  async #connect(session, ctx) {
-    if (this.#connecting) return;
-    this.#connecting = true;
+  async #connect(session, context) {
+    if (session !== this.#session || this.#connecting === session) return;
+    this.#connecting = session;
     try {
-      const url = (this.sourceUrl = await resolveStream(this.station.url));
-      const relay = await relayBase();
+      const [ctx, url, relay] = await Promise.all([
+        context,
+        resolveStream(this.station.url, this.#pending.signal), relayBase().catch(() => ''),
+      ]);
+      if (session !== this.#session) return;
+      this.sourceUrl = url;
       const mixed = location.protocol === 'https:' && url.startsWith('http:');
       const attempts = [
         !mixed && ctx && { url, cors: true },
@@ -182,7 +204,9 @@ class Engine {
           const opened = await this.#open(session, ctx, attempts[index]);
           if (session !== this.#session) {
             opened.player?.destroy();
+            opened.source?.disconnect();
             opened.audio.removeAttribute('src');
+            opened.audio.load();
             return;
           }
           this.#routes.set(url, index);
@@ -195,7 +219,7 @@ class Engine {
       }
       this.#retry(session, ctx, failure);
     } finally {
-      this.#connecting = false;
+      if (this.#connecting === session) this.#connecting = null;
     }
   }
 
@@ -253,6 +277,11 @@ class Engine {
   }
 
   #teardown() {
+    this.#pending?.abort();
+    if (this.#gainNode) {
+      this.#gainNode.gain.cancelScheduledValues(0);
+      this.#gainNode.gain.value = settings.volume;
+    }
     clearTimeout(this.#parkTimer);
     this.#releaseElement();
     this.#node?.disconnect();
@@ -291,6 +320,7 @@ class Engine {
   }
 
   toggle() {
+    if (this.state === 'loading') return this.stop();
     this.state === 'playing' ? this.pause() : this.state === 'paused' ? this.resume() : this.station && this.play(this.station);
   }
 

@@ -122,8 +122,8 @@ export function mountSettings(view, { onReplayIntro }) {
     if (type === 'range') input.nextElementSibling.textContent = `${input.value}${FIELDS.get(input.dataset.key).o.unit ? ` ${FIELDS.get(input.dataset.key).o.unit}` : ''}`;
     applyVisibility(view);
   };
-  view.addEventListener('change', commit);
-  view.addEventListener('input', (event) => event.target.type === 'range' && commit(event));
+  $('.settings', view).addEventListener('change', commit);
+  $('.settings', view).addEventListener('input', (event) => event.target.type === 'range' && commit(event));
   $('[data-act="intro"]', view).addEventListener('click', onReplayIntro);
   $('[data-act="reset"]', view).addEventListener('click', () => {
     for (const key of FIELDS.keys()) settings[key] = DEFAULTS[key];

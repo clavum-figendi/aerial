@@ -38,12 +38,14 @@ const downloads = new Map();
 const now = () => pipeline.now;
 /** The full player (not the empty state) is on screen for the current station. */
 const shellReady = () => !!now().station && !!root.querySelector('.p-head');
-const playIcon = () => (engine.state === 'playing' || engine.state === 'loading' ? icon.pause : icon.play);
+const playIcon = () => engine.state === 'loading' ? icon.stop : engine.state === 'playing' ? icon.pause : icon.play;
+const playLabel = () => engine.state === 'loading' ? 'Cancel tuning' : engine.state === 'playing' ? 'Pause' : 'Play';
 
 /** What to headline: an advert being handled, the song, the programme, or just the station. */
 function headline() {
   const { station, track, show, kind, language } = now();
   const plain = { cls: 'other', title: station.name, image: station.favicon, name: station.name };
+  if (engine.state === 'stopped') return { ...plain, label: 'Stopped', by: 'Press play to tune in again.' };
   if (engine.state === 'error') return { ...plain, label: "Can't play this station", by: `${lastError}. Press play to try again.` };
   if (reconnecting) return { ...plain, label: 'Reconnecting', by: 'The stream dropped. Trying again.' };
   if (priming && engine.state === 'playing') return { ...plain, label: 'Filling the delay', by: `Starts in a moment, ${settings.bufferSec} s behind live` };
@@ -165,7 +167,7 @@ function renderOnAir() {
   if (!shellReady()) return;
   const h = headline();
   $('.onair', root).innerHTML = html`${art(h.image, h.name)}<div><span class="kind ${h.cls}">${h.label}</span><h1>${h.title}</h1><p class="by">${h.by} ${h.action && html`<button class="linkbtn" type="button" data-act="${h.action[0]}">${h.action[1]}</button>`}</p></div>`;
-  mini.innerHTML = html`${art(h.image, h.name)}<span><b>${h.title}</b><small>${h.cls === 'music' || h.cls === 'talk' ? h.by || now().station.name : h.label}</small></span><span class="round" data-toggle role="button" aria-label="Play or pause">${playIcon()}</span>`;
+  mini.innerHTML = html`${art(h.image, h.name)}<span><b>${h.title}</b><small>${h.cls === 'music' || h.cls === 'talk' ? h.by || now().station.name : h.label}</small></span><span class="round" data-toggle role="button" aria-label="${playLabel()}">${playIcon()}</span>`;
 }
 
 function renderTransport() {
@@ -173,7 +175,7 @@ function renderTransport() {
   const button = $('.playbtn', root);
   button.innerHTML = playIcon();
   button.classList.toggle('busy', engine.state === 'loading');
-  button.setAttribute('aria-label', engine.state === 'playing' ? 'Pause' : 'Play');
+  button.setAttribute('aria-label', playLabel());
   const miniToggle = $('[data-toggle]', mini);
   if (miniToggle) miniToggle.innerHTML = playIcon();
   renderDelay();

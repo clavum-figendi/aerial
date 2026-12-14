@@ -11,18 +11,21 @@ const PAGE = 40;
 const RB_FALLBACK = ['de1.api.radio-browser.info', 'de2.api.radio-browser.info', 'fi1.api.radio-browser.info', 'nl1.api.radio-browser.info'];
 let rbHosts;
 
-async function radioBrowser(path, params = {}) {
+async function radioBrowser(path, params = {}, signal) {
   rbHosts ??= getJSON('https://all.api.radio-browser.info/json/servers', { timeout: 6000 })
     .then((servers) => [...new Set(servers.map((s) => s.name))].sort(() => Math.random() - 0.5))
     .catch(() => RB_FALLBACK);
-  const hosts = await rbHosts;
+  const discovered = await rbHosts;
+  const hosts = discovered.length ? discovered : RB_FALLBACK;
   let lastError;
   for (const host of hosts) {
+    signal?.throwIfAborted();
     try {
-      const data = await getJSON(`https://${host}/json/${path}?${query(params)}`);
+      const data = await getJSON(`https://${host}/json/${path}?${query(params)}`, { signal, timeout: 6000 });
       if (host !== hosts[0]) rbHosts = Promise.resolve([host, ...hosts.filter((h) => h !== host)]);
       return data;
     } catch (error) {
+      signal?.throwIfAborted();
       lastError = error;
     }
   }
@@ -47,7 +50,11 @@ const fromRadioBrowser = (s) => ({
 
 const facet = (path, map) => {
   let cache;
-  return () => (cache ??= radioBrowser(path, { order: 'stationcount', reverse: true, hidebroken: true, limit: 150 }).then((rows) => rows.map(map)));
+  return () => (cache ??= radioBrowser(path, { order: 'stationcount', reverse: true, hidebroken: true, limit: 150 }).then((rows) => rows.map(map))
+    .catch((error) => {
+      cache = null;
+      throw error;
+    }));
 };
 
 // ---------- Icecast directory (dir.xiph.org) ----------
@@ -60,6 +67,7 @@ const loadIcecast = () =>
       const text = (entry, tag) => entry.getElementsByTagName(tag)[0]?.textContent.trim() ?? '';
       return [...new DOMParser().parseFromString(xml, 'text/xml').getElementsByTagName('entry')].map((entry) => {
         const url = text(entry, 'listen_url');
+        if (!URL.canParse(url)) return null;
         const genre = text(entry, 'genre');
         return {
           id: `icecast:${url}`,
@@ -72,7 +80,7 @@ const loadIcecast = () =>
           nowPlaying: text(entry, 'current_song'),
           haystack: normalize(`${text(entry, 'server_name')} ${genre}`),
         };
-      });
+      }).filter(Boolean);
     })
     .catch((error) => {
       icecastEntries = null;
@@ -101,7 +109,7 @@ const loadSoma = () =>
         nowPlaying: c.lastPlaying,
         listeners: Number(c.listeners) || 0,
         haystack: normalize(`${c.title} ${c.genre} ${c.description}`),
-      })),
+      })).sort((a, b) => b.listeners - a.listeners),
     )
     .catch((error) => {
       somaChannels = null;
@@ -118,14 +126,14 @@ export const SOURCES = {
   rb: {
     label: 'Radio Browser',
     filters: true,
-    async search({ q, countrycode, language, tag, page = 0 }) {
+    async search({ q, countrycode, language, tag, page = 0, signal }) {
       const rows = await radioBrowser('stations/search', {
         name: q, countrycode, language, tag,
         order: 'clickcount', reverse: true, hidebroken: true,
         // Plain-http streams cannot play on an https page unless a relay carries them.
         is_https: location.protocol === 'https:' && !(await relayBase()) ? true : '',
         limit: PAGE, offset: page * PAGE,
-      });
+      }, signal);
       return rows.map(fromRadioBrowser);
     },
     countries: facet('countries', (c) => ({ value: c.iso_3166_1, label: c.name })),
@@ -140,7 +148,7 @@ export const SOURCES = {
   },
   soma: {
     label: 'SomaFM',
-    search: async ({ q, page = 0 }) => filterLocal((await loadSoma()).toSorted((a, b) => b.listeners - a.listeners), q, page),
+    search: async ({ q, page = 0 }) => filterLocal(await loadSoma(), q, page),
   },
 };
 export const PAGE_SIZE = PAGE;
@@ -153,10 +161,10 @@ export function customStation(input) {
 }
 
 /** Follow .pls/.m3u playlists to the first stream address they list. */
-export async function resolveStream(url) {
+export async function resolveStream(url, signal) {
   if (!/\.(pls|m3u)($|\?)/i.test(url)) return url;
   try {
-    const body = await (await xfetch(url)).text();
+    const body = await (await xfetch(url, { signal })).text();
     return body.match(/^(?:File\d+=)?(https?:\/\/\S+)/im)?.[1] ?? url;
   } catch {
     return url;

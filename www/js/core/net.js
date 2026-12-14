@@ -29,7 +29,8 @@ const DEFAULT_TIMEOUT = 15000;
 
 /** fetch() that falls back to the relay when the direct request is blocked. `cors:false` skips the direct try. */
 export async function xfetch(url, { cors = true, timeout = DEFAULT_TIMEOUT, ...init } = {}) {
-  init.signal ??= AbortSignal.timeout(timeout);
+  const deadline = AbortSignal.timeout(timeout);
+  init.signal = init.signal && AbortSignal.any ? AbortSignal.any([init.signal, deadline]) : init.signal ?? deadline;
   const origin = new URL(url).origin;
   const mixed = location.protocol === 'https:' && url.startsWith('http:');
   if (cors && !mixed && !(Date.now() - blockedOrigins.get(origin) < BLOCK_MEMORY_MS)) {
