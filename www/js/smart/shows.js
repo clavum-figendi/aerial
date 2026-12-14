@@ -45,7 +45,7 @@ async function fromHomepage(station) {
 }
 
 async function fromLanguageModel({ station, icyText, transcript }) {
-  if (!llmReady()) return null;
+  if (!settings.identifyProgrammes || !llmReady()) return null;
   const answer = await chat(
     'You identify radio programmes. Given a station, the local time, stream metadata and a transcript excerpt, reply with JSON {"show": string, "host": string, "topic": string, "podcast": string}. "podcast" is the best search phrase to find this programme in a podcast directory. Use empty strings when unsure; never guess.',
     JSON.stringify({ station: station.name, country: station.country, homepage: station.homepage, tags: station.tags, localTime: new Date().toString(), metadata: icyText, transcript: transcript.slice(0, 1500) }),
@@ -126,7 +126,9 @@ function matchEpisode(episodes, heard) {
 }
 
 async function findPodcast(term, minMatch) {
-  const lists = await Promise.allSettled(Object.values(directories).map((search) => search(term)));
+  if (settings.podcastSearch === 'off') return null;
+  const sources = settings.podcastSearch === 'all' ? Object.values(directories) : [directories[settings.podcastSearch]];
+  const lists = await Promise.allSettled(sources.map((search) => search(term)));
   const candidates = lists.flatMap((l) => (l.status === 'fulfilled' ? l.value : [])).filter((c) => c.title);
   const podcast = bestMatch(candidates, [term], [(c) => c.title], minMatch);
   if (!podcast) return null;

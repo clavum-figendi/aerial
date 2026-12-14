@@ -28,9 +28,11 @@ const BLOCK_MEMORY_MS = 10 * 60 * 1000;
 const DEFAULT_TIMEOUT = 15000;
 
 /** fetch() that falls back to the relay when the direct request is blocked. `cors:false` skips the direct try. */
-export async function xfetch(url, { cors = true, timeout = DEFAULT_TIMEOUT, ...init } = {}) {
+export async function xfetch(url, { cors = true, directOnly = false, timeout = DEFAULT_TIMEOUT, ...init } = {}) {
   const deadline = AbortSignal.timeout(timeout);
   init.signal = init.signal && AbortSignal.any ? AbortSignal.any([init.signal, deadline]) : init.signal ?? deadline;
+  // Named providers and localhost must never be forwarded through the station relay.
+  if (directOnly) return fetch(url, init);
   const origin = new URL(url).origin;
   const mixed = location.protocol === 'https:' && url.startsWith('http:');
   if (cors && !mixed && !(Date.now() - blockedOrigins.get(origin) < BLOCK_MEMORY_MS)) {

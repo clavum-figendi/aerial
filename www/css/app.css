@@ -325,3 +325,16 @@ select.field { appearance: none; background-image: linear-gradient(45deg, transp
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+.performance { margin-top: 20px; background: var(--panel); border-radius: var(--r-s); padding: 16px; }
+.performance h2 { font-size: 1.1rem; }
+.performance p, .profiles small { font-size: 0.86rem; color: var(--muted); margin-top: 5px; }
+.performance .profile-status, .setting .help a { color: var(--lamp); }
+.profiles { margin: 14px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; }
+.profiles button { text-align: left; border: 1px solid var(--line); border-radius: var(--r-s); padding: 10px; }
+.profiles small { display: block; }
+.profiles button[aria-pressed="true"] { border-color: var(--lamp); background: rgb(255 179 71 / 0.08); }
+.profiles button[aria-pressed="true"] b { color: var(--lamp); }
+.model-picker, .setting .field { min-width: 0; }
+.model-picker input { margin-top: 8px; }
+.key-jump { grid-column: 1 / -1; justify-self: end; }

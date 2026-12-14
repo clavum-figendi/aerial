@@ -34,12 +34,12 @@ export function adScore(text, lang = 'en') {
 
 /** Wording score, or a language model's verdict when one is configured. */
 export async function judgeAd(text, lang) {
-  if (!llmReady()) return adScore(text, lang);
+  if (!settings.judgeAds || !llmReady()) return adScore(text, lang);
   try {
     const verdict = await chat(
       'You label short live-radio transcript excerpts. Reply with JSON {"ad": number} where ad is the probability (0..1) that the excerpt is a paid commercial, sponsorship message or station promo rather than editorial content.',
       text,
-      { json: true },
+      { json: true, timeout: 4500 },
     );
     return Math.min(1, Math.max(0, Number(verdict.ad) || 0));
   } catch {

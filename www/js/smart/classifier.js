@@ -15,7 +15,18 @@ const GROUPS = {
 };
 const GROUP_OF = new Map(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
 
+// Download-free estimate for low-data playback. Pauses favour speech, a dense
+// signal favours music and rapid sign changes suggest broadband static.
+export function estimateContent(pcm) {
+  let crossings = 0;
+  for (let i = 1; i < pcm.length; i++) if ((pcm[i] < 0) !== (pcm[i - 1] < 0)) crossings++;
+  const noise = Math.min(1, Math.max(0, (crossings / pcm.length - 0.28) * 5));
+  const speech = Math.min(1, Math.max(0, (dynamicRange(pcm) - 9) / 14));
+  return { speech: speech * (1 - noise), music: (1 - speech) * (1 - noise), noise, singing: 0 };
+}
+
 const providers = {
+  async fast() { return estimateContent; },
   async yamnet() {
     const { AudioClassifier, FilesetResolver } = await import(`${MEDIAPIPE}/audio_bundle.mjs`);
     const model = await AudioClassifier.createFromOptions(await FilesetResolver.forAudioTasks(`${MEDIAPIPE}/wasm`), {

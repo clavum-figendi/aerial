@@ -99,6 +99,14 @@ export async function sampleStatus(url, signal) {
   return { meta: stats.songtitle ? fromText(stats.songtitle) : null, headers: { name: stats.servertitle ?? '', genre: stats.servergenre ?? '', description: '', url: stats.serverurl ?? '' } };
 }
 
+// SomaFM publishes the latest artist and song, avoiding a second audio connection.
+export async function sampleSoma(channel, signal) {
+  const { songs } = await getJSON(`https://somafm.com/songs/${encodeURIComponent(channel)}.json`, { signal });
+  const song = songs?.[0];
+  if (!song?.title || !song.artist) return null;
+  return { headers: {}, meta: { artist: song.artist, title: song.title, text: `${song.artist} - ${song.title}` } };
+}
+
 /** One sampling pass. Resolves { meta, headers } (meta is null if the stream carries none). */
 export async function sampleMetadata(url, signal) {
   const response = await xfetch(url, { headers: { 'Icy-MetaData': '1' }, cache: 'no-store', signal });
@@ -145,15 +153,15 @@ const GIVE_UP_AFTER = 4;
  * none. Calls onMeta only when the text changes, onHeaders once.
  */
 export class MetadataWatcher {
-  constructor(url, { onMeta, onHeaders, onUnavailable, intervalMs = 12000 }) {
-    Object.assign(this, { url, onMeta, onHeaders, onUnavailable, intervalMs });
+  constructor(url, { onMeta, onHeaders, onUnavailable, somaChannel, intervalMs = 12000 }) {
+    Object.assign(this, { url, onMeta, onHeaders, onUnavailable, somaChannel, intervalMs });
     this.abort = new AbortController();
     this.last = null;
     this.run();
   }
 
   async run() {
-    let sample = sampleMetadata;
+    let sample = this.somaChannel ? (_, signal) => sampleSoma(this.somaChannel, signal) : sampleMetadata;
     let misses = 0;
     let sentHeaders = false;
     while (!this.abort.signal.aborted) {
@@ -163,8 +171,8 @@ export class MetadataWatcher {
       if (result?.meta) {
         misses = 0;
         if (result.meta.text !== this.last) { this.last = result.meta.text; this.onMeta(result.meta); }
-      } else if (++misses >= SWITCH_AFTER && sample === sampleMetadata) {
-        sample = sampleStatus;
+      } else if (++misses >= SWITCH_AFTER && sample !== sampleStatus) {
+        sample = sample === sampleMetadata ? sampleStatus : sampleMetadata;
         misses = 0;
         continue;
       } else if (misses >= GIVE_UP_AFTER) return this.onUnavailable?.();

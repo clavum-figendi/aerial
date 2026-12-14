@@ -334,7 +334,7 @@ class Engine {
   /** Jump to a moment still in the buffer (stream seconds). */
   seek(t) { this.#node?.port.postMessage({ type: 'seek', t }); }
   setRegions(regions) { this.#node?.port.postMessage({ type: 'setRegions', regions }); }
-  setDenoise(on) { this.#node?.port.postMessage({ type: 'denoise', on, strength: settings.denoiseStrength }); }
+  setDenoise(on) { this.#node?.port.postMessage({ type: 'denoise', on, strength: settings.denoiseStrength, size: Number(settings.noiseWindow) }); }
 
   /** Fade out over `seconds`, then stop (sleep timer). */
   async fadeOut(seconds = 8) {

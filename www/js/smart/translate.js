@@ -10,8 +10,11 @@ import { speechWorker } from './stt.js';
  * Provider in use. "auto" resolves to Whisper's own translation when the target is English and
  * speech runs on-device; otherwise it stays "auto", meaning the free chain in `translate` below.
  */
-export const translatorInUse = () =>
-  settings.translator === 'auto' && settings.targetLang === 'en' && settings.stt === 'local' ? 'whisper' : settings.translator;
+export function translatorInUse() {
+  if (!['auto', 'whisper'].includes(settings.translator)) return settings.translator;
+  if (settings.targetLang === 'en' && settings.stt === 'local' && !settings.sttModel.endsWith('-turbo')) return 'whisper';
+  return settings.translator === 'whisper' ? 'local' : 'auto';
+}
 
 /** Split at sentence ends into pieces no longer than `limit` characters. */
 function pieces(text, limit) {
@@ -75,15 +78,18 @@ const RETRY_AFTER_MS = 15 * 60 * 1000;
 const failedAt = new Map();
 
 export async function translate(text, from, to = settings.targetLang) {
+  // Explicit Whisper selection keeps any text fallback local, including with Turbo.
+  if (settings.translator === 'whisper') return providers.local(text, from, to);
   const chosen = translatorInUse();
   if (chosen !== 'auto' && chosen !== 'whisper') return providers[chosen](text, from, to);
   let lastError = new Error('No translator available');
   for (const name of AUTO_CHAIN) {
-    if (Date.now() - failedAt.get(name) < RETRY_AFTER_MS) continue;
+    const key = `${name}:${from}:${to}:${name === 'local' ? settings.translateModel : ''}`;
+    if (Date.now() - failedAt.get(key) < RETRY_AFTER_MS) continue;
     try {
       return await providers[name](text, from, to);
     } catch (error) {
-      failedAt.set(name, Date.now());
+      failedAt.set(key, Date.now());
       lastError = error;
     }
   }

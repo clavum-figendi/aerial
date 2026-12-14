@@ -1,6 +1,7 @@
 // Speech worker: Whisper transcription with language detection, speaker embeddings for diarization,
 // and optional on-device text translation. Models download once and are cached by the browser.
 
+import { translationCodes } from '../core/models.js';
 import { pipeline, AutoProcessor, AutoModel, Tensor } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
 
 const RATE = 16000;
@@ -66,6 +67,7 @@ const noPairModel = new Set();
  */
 async function translatorFor(model, from, to) {
   const pair = `${from}-${to}`;
+  if (model === 'pair') return [await translator(`Xenova/opus-mt-${pair}`), {}];
   if (model === 'auto' && !noPairModel.has(pair)) {
     try {
       return [await translator(`Xenova/opus-mt-${pair}`), {}];
@@ -73,7 +75,8 @@ async function translatorFor(model, from, to) {
       noPairModel.add(pair);
     }
   }
-  return [await translator(model === 'auto' ? MULTILINGUAL : model), { src_lang: from, tgt_lang: to }];
+  const options = translationCodes(model, from, to);
+  return [await translator(model === 'auto' ? MULTILINGUAL : model), options];
 }
 
 /** Whisper's own language ID: one decoder step after <|startoftranscript|>, best language token wins. */
@@ -130,6 +133,20 @@ async function diarize(audio, segments, { model, device, threshold }) {
   return segments;
 }
 
+// Speaker identification is optional. A failed download must not discard a transcript.
+let failedSpeaker = '';
+async function labelSpeakers(audio, segments, options) {
+  const key = options.model + ':' + options.device;
+  if (failedSpeaker === key) return segments;
+  try {
+    return await diarize(audio, segments, options);
+  } catch {
+    failedSpeaker = key;
+    postMessage({ type: 'notice', message: 'Speaker labels unavailable. Captions will continue without them.' });
+    return segments;
+  }
+}
+
 const ops = {
   async transcribe({ audio, model, device, language, alsoEnglish, diarization }) {
     const auto = device === 'auto';
@@ -148,13 +165,17 @@ const ops = {
     let segments = chunks
       .map(({ timestamp: [start, end], text }) => ({ start, end: end ?? duration, text: text.trim() }))
       .filter((s) => !NON_SPEECH.test(s.text));
-    if (diarization && segments.length) segments = await diarize(audio, segments, { ...diarization, device });
-    const english = alsoEnglish && language !== 'en' && segments.length ? (await asr(audio, { language, task: 'translate' })).text.trim() : '';
+    if (diarization && segments.length) segments = await labelSpeakers(audio, segments, { ...diarization, device });
+    let english = '';
+    if (alsoEnglish && language !== 'en' && segments.length) {
+      const result = await asr(audio, { language, task: 'translate' }).catch(() => null);
+      english = result?.text?.trim() ?? '';
+    }
     return { language, segments, english };
   },
 
   async diarize({ audio, segments, device, diarization }) {
-    return diarize(audio, segments, { ...diarization, device: await pickDevice(device) });
+    return labelSpeakers(audio, segments, { ...diarization, device: await pickDevice(device) });
   },
 
   async translate({ text, from, to, model }) {
@@ -164,6 +185,7 @@ const ops = {
   },
 
   async reset() {
+    failedSpeaker = '';
     speakers = [];
     lastSpeaker = -1;
   },

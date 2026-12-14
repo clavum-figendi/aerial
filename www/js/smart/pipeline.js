@@ -8,7 +8,7 @@ import { rms, similarity, normalize } from '../core/util.js';
 import { SOURCES } from '../directory.js';
 import { engine } from '../audio/engine.js';
 import { MetadataWatcher } from '../audio/icy.js';
-import { createClassifier, ContentTracker, dynamicRange } from './classifier.js';
+import { createClassifier, ContentTracker, dynamicRange, estimateContent } from './classifier.js';
 import { AdTracker, judgeAd, inAdBreak } from './ads.js';
 import { recognize, recognizerEnabled } from './recognize.js';
 import { enrich, sameTrack, SERVICES } from './enrich.js';
@@ -50,7 +50,9 @@ class Pipeline {
   #watcher = null;
   #tuned = false;
   #misses = 0;
+  #classifierVersion = 0;
   #classify = null;
+  #judgements = Promise.resolve();
   #classifying = false;
   #tracker = new ContentTracker();
   #ring = [];
@@ -83,8 +85,10 @@ class Pipeline {
     bus.on('tap', (tap) => this.#onTap(tap));
     bus.on('streammeta', (meta) => this.#onMeta(meta)); // timed tags inside HLS streams
     bus.on('settings', (key) => {
-      if (key === 'classifier' || key === 'classifierUrl') this.#loadClassifier();
-      if (key === 'denoise' || key === 'denoiseStrength') this.#updateDenoise(true);
+      if (this.#tuned && engine.mode === 'smart' && ['classifier', 'classifierUrl'].includes(key)) this.#loadClassifier();
+      if (['stt', 'sttModel', 'sttDevice', 'sttLang', 'captionWindow', 'captions', 'diarizeModel', 'diarize', 'translateModel'].includes(key)) this.#transcriber.reset();
+      if (['translator', 'translateModel', 'targetLang', 'chatService'].includes(key) || key.endsWith('Key')) this.#translateFailures = 0;
+      if (key === 'denoise' || key === 'denoiseStrength' || key === 'noiseWindow') this.#updateDenoise(true);
       if (key === 'recognizer') this.#recognizerDown = false;
     });
     if ('mediaSession' in navigator) {
@@ -125,6 +129,7 @@ class Pipeline {
     this.#showKey = null;
     this.#notices.clear();
     this.#transcriber.reset();
+    this.#judgements = Promise.resolve();
     this.#ads = new AdTracker(this.#ads.onChange);
     recents.add(station);
     bus.emit('now:station');
@@ -137,6 +142,7 @@ class Pipeline {
     // HLS carries its metadata as timed tags, delivered by the engine; everything else is polled.
     if (!station.hls) {
       this.#watcher = new MetadataWatcher(engine.sourceUrl, {
+        somaChannel: station.source === 'soma' ? station.id.slice(5) : null,
         onMeta: (meta) => this.#onMeta(meta),
         onHeaders: (headers) => {
           this.now.streamInfo = headers;
@@ -151,6 +157,7 @@ class Pipeline {
   }
 
   #end() {
+    this.#classifierVersion++;
     this.#watcher?.stop();
     this.#watcher = null;
     this.#tuned = false;
@@ -159,12 +166,18 @@ class Pipeline {
   }
 
   async #loadClassifier() {
-    const session = this.#session;
+    const version = ++this.#classifierVersion;
     this.#classify = null;
     try {
       const classify = await createClassifier();
-      if (session === this.#session) this.#classify = classify;
+      if (version === this.#classifierVersion) this.#classify = classify;
     } catch (error) {
+      if (version !== this.#classifierVersion) return;
+      if (settings.classifier === 'yamnet') {
+        this.#classify = estimateContent;
+        this.#notice('YAMNet could not load. Using the fast audio estimate for this station.', 'classifier');
+        return;
+      }
       this.#notice(`Content detection is unavailable (${error.message}). Tracks still come from stream metadata.`, 'classifier');
     }
   }
@@ -188,14 +201,16 @@ class Pipeline {
     } else if (tracker.kind === 'unknown' && !this.#classify) this.#maybeRecognize(t); // no detector: just try periodically
 
     if (!this.#classify || this.#classifying) return;
+    const version = this.#classifierVersion;
     this.#classifying = true;
     try {
       const scores = await this.#classify(pcm);
-      if (session !== this.#session) return;
+      if (session !== this.#session || version !== this.#classifierVersion) return;
       if (tracker.update(scores, rms(pcm), dynamicRange(pcm), t)) this.#onKind();
       this.#noisyTicks = tracker.noisy ? Math.min(this.#noisyTicks + 1, DENOISE_MAX_TICKS) : Math.max(this.#noisyTicks - 1, 0);
       this.#updateDenoise();
     } catch (error) {
+      if (version !== this.#classifierVersion) return;
       this.#classify = null;
       this.#notice(`Content detection stopped (${error.message}).`, 'classifier');
     } finally {
@@ -307,9 +322,17 @@ class Pipeline {
     const text = entry.lines.map((line) => line.text).join(' ');
     this.now.language = entry.language;
     entry.at = Date.now() - (engine.live - entry.t0) * 1000; // wall-clock time it was said
-    entry.adScore = settings.adMode === 'off' ? 0 : await judgeAd(text, entry.language);
-    if (session !== this.#session) return;
-    this.#ads.speech(entry.t0, entry.t1, entry.adScore);
+    // Publish captions immediately, even when a hosted advert judge is slow.
+    entry.adScore = 0;
+    if (settings.adMode !== 'off') {
+      const verdict = judgeAd(text, entry.language);
+      this.#judgements = this.#judgements.then(async () => {
+        const score = await verdict;
+        if (session !== this.#session || settings.adMode === 'off') return;
+        entry.adScore = score;
+        this.#ads.speech(entry.t0, entry.t1, score);
+      });
+    }
 
     const { entries } = this.now;
     entries.push(entry);

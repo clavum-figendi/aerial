@@ -261,10 +261,15 @@ const CATALOGUE_WAIT_MS = 2500;
  * something. `seed` carries anything already known (e.g. links from fingerprint recognition).
  */
 export function enrich(seed, onUpdate) {
-  const key = normalize(`${seed.artist} ${seed.title}`);
+  const mode = settings.lookup;
+  const key = mode + ':' + normalize(`${seed.artist} ${seed.title}`);
   let entry = cache.get(key);
   if (!entry) {
     const track = { ...seed, tags: [], sources: [], links: (seed.links ?? []).map((l) => link(l.id, l.url)).filter(Boolean) };
+    if (mode === 'minimal') {
+      onUpdate(track);
+      return track;
+    }
     entry = { track, listeners: new Set(), finished: false };
     cache.set(key, entry);
     if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
@@ -288,10 +293,11 @@ export function enrich(seed, onUpdate) {
         q = searchTerms(track);
         notify();
       }
-      const rest = Object.keys(SOURCES).filter((name) => !CATALOGUES.includes(name)).map((name) => [name, run(name, (update) => SOURCES[name](q, update))]);
+      const sources = mode === 'quick' ? ['lrclib'] : Object.keys(SOURCES);
+      const rest = sources.filter((name) => !CATALOGUES.includes(name)).map((name) => [name, run(name, (update) => SOURCES[name](q, update))]);
       const lyrics = Object.fromEntries(rest).lrclib.then(() => track.lyrics || run('lyricsOvh', (update) => lyricsOvh(q, update)));
       const [apple, deezer] = await Promise.all(catalogues);
-      const platform = (apple ?? deezer)?.url;
+      const platform = mode === 'full' && (apple ?? deezer)?.url;
       await Promise.all([lyrics, platform && run('odesli', (update) => odesli(platform, update)), ...rest.map(([, job]) => job)]);
       entry.finished = true;
       notify();

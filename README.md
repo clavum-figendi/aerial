@@ -6,13 +6,13 @@ A radio that listens along. Play any station and Aerial works out what is on air
 
 | On air | What Aerial does | Free default | Swap in |
 | --- | --- | --- | --- |
-| Music | Names the track; gathers album, year, label, tempo, ISRC, tags, artwork, 30 s preview, synced lyrics, artist background, and links on every platform | Stream metadata, then AudD keyless trial; MusicBrainz, Cover Art Archive, iTunes, Deezer, Odesli (Spotify, YouTube, Tidal, Bandcamp, SoundCloud…), LRCLIB, lyrics.ovh, Mixcloud, Wikidata/Wikipedia | AudD token, ACRCloud, your own recogniser; Last.fm, Discogs, Genius keys |
-| Talk, news, podcasts | Live captions with speakers told apart; names the programme; finds it as a podcast with downloadable episodes | Whisper + WavLM speaker embeddings on-device (Transformers.js, WebGPU or WASM); station schedule markup, Apple Podcasts, fyyd | Any Whisper model, any OpenAI-compatible speech API (Groq, OpenAI, local), your own endpoint; Podcast Index; a language model |
+| Music | Names the track; gathers album, year, label, tempo, ISRC, tags, artwork, 30 s preview, synced lyrics, artist background, and links on every platform | Stream metadata, SomaFM song feed, then AudD keyless trial; MusicBrainz, Cover Art Archive, iTunes, Deezer, Odesli (Spotify, YouTube, Tidal, Bandcamp, SoundCloud…), LRCLIB, lyrics.ovh, Mixcloud, Wikidata/Wikipedia | AudD token, ACRCloud, your own recogniser; Last.fm, Discogs, Genius keys |
+| Talk, news, podcasts | Live captions with speakers told apart; names the programme; finds it as a podcast with downloadable episodes | Whisper + optional WavLM speaker embeddings on-device (Transformers.js, WebGPU or WASM); station schedule markup, Apple Podcasts, fyyd | Any Whisper model, any OpenAI-compatible speech API (Groq, OpenAI, local), your own endpoint; Podcast Index; a language model |
 | Foreign language | Transcribes and translates live | Whisper's own translation into English; for other languages the browser's built-in translator where present, then MyMemory, then a small on-device model | LibreTranslate, a language model, any Transformers.js translation model, your own endpoint |
 | Noisy reception | Spectral noise reduction, switched on only when hiss/static is detected | Built in (audio worklet) | Strength, always/never |
 | Adverts | Skips what the delay buffer allows, silences the rest | Ad-server markers in stream metadata, plus wording of the live transcript | A language model as judge; sensitivity; mute instead of skip |
 
-Content detection (music / talk / noise) runs once a second with YAMNet on-device, or your own classifier.
+Content detection runs once a second using YAMNet, a download-free estimate or your own classifier.
 
 The player's tape shows the last minute of the broadcast, coloured by what was heard. Aerial plays a few
 seconds behind live (15 s by default) so adverts can be cut before you hear them and captions stay in step;
@@ -25,6 +25,62 @@ popular in your country as the starting list.
 Search your Library by station, genre, artist or song. Aerial keeps up to 300 identified songs on this
 device. Search covers the full history, including older songs below the first 60. While a station is
 connecting, press the square stop button or Space to cancel tuning.
+
+## Choose a setup
+
+Start without a key. On first run Aerial recommends a profile from browser hints about CPU threads,
+memory, mobile hardware, WebGPU and data saving. Existing settings take precedence. In **Settings →
+Local performance**, choose any profile or change individual options below it. Profiles leave service
+choices, API keys and the captions switch alone.
+
+| Profile | When recommended | Local captions | Song details | Noise filter |
+| --- | --- | --- | --- | --- |
+| Data saver | Data saving or a reported 2G connection | Tiny if enabled | Titles only | 512 samples |
+| Fast | Up to 4 threads, up to 4 GB reported memory or unknown thread count | Tiny | Catalogues and lyrics | 512 samples |
+| Balanced | Most other devices | Base | All sources | 1,024 samples |
+| Quality | Desktop with WebGPU exposed, at least 12 threads and 8 GB reported memory | Small with speaker labels | All sources | 2,048 samples |
+
+On a fresh Data saver setup, captions and fingerprinting start off and content detection uses signal
+changes and pauses. This avoids model downloads until you opt in. Other fresh setups use YAMNet and
+can try AudD when metadata is missing. Hardware hints are approximate. Try Fast if captions lag.
+
+### Models and services
+
+- **Captions and speakers** offers Whisper Tiny, Base, Small, Medium and Large V3 Turbo, plus custom
+  multilingual Transformers.js models. Medium and Turbo are manual choices. Shorter caption blocks
+  reduce delay but make more requests. Choose WavLM Base or Base Plus for local speaker labels.
+  Gemini Transcribe labels speakers within each clip, so numbers may change across clips.
+- **Translation** can use the browser, MyMemory, LibreTranslate, the selected text model, or a local
+  model. Opus-MT uses language pairs. M2M100 covers many pairs with one download. NLLB 600M uses
+  language and script codes and is for noncommercial use. Whisper can translate to English except
+  with Turbo. Explicit Whisper uses local text translation as a fallback.
+- **Language model** starts off. Station metadata, schedules and advert wording still work.
+  Enable an installed browser Prompt API model, local Ollama with Qwen3, or a hosted model.
+  You can turn advert and programme checks on or off independently. For translation, select
+  Language model under Translation. An Ollama or local Whisper server must already be running
+  with the selected model and allow requests from the web app.
+- **Music and podcasts** can use only announced titles, quick song lookups or all catalogues.
+  Choose Apple Podcasts, fyyd, all directories, or skip podcast search. Podcast Index needs a key.
+
+### Optional hosted AI
+
+Choose a preset, then use **Add key** to reach the provider link. A single key per provider works across
+its selected tasks. Keys are stored in local browser storage. Named speech and text presets contact the
+provider directly. Browser access and regional availability vary. Check current quotas and billing
+before using a paid account for continuous radio.
+
+| Service | Speech | Text |
+| --- | --- | --- |
+| [Groq free plan](https://console.groq.com/docs/rate-limits) | Whisper Large V3 Turbo or Large V3 | GPT-OSS 20B or 120B |
+| [Gemini free tier](https://ai.google.dev/gemini-api/docs/pricing) | Gemini Transcribe 1 | 3.5 Flash-Lite or 3.6 Flash |
+| [OpenRouter free models](https://openrouter.ai/openrouter/free) | — | Automatically selected free model |
+| OpenAI, paid | Whisper-1 | GPT-4.1 mini |
+
+Remote transcription sends audio clips. Hosted text tasks send transcript excerpts and programme
+identification includes station details. Automatic translation can send text to MyMemory. To keep
+speech and song samples local, select local Whisper, on-device translation, built-in advert rules,
+a local detector and station titles only for song recognition. Catalogue and podcast searches can
+still send titles to directories.
 
 ## Put it on GitHub Pages
 
@@ -67,23 +123,20 @@ The app is the same web code in a Capacitor shell with two native additions (`an
   runtimes) from the Hugging Face, jsDelivr and Google CDNs, then stay cached. Phones without WebGPU
   transcribe on the CPU; pick `whisper-tiny` or a hosted speech API if captions fall behind.
 - **Free translation has a ceiling.** MyMemory's keyless allowance covers only a few minutes of continuous
-  talk a day; when it runs out Aerial switches to an on-device model (a one-time download of about 80 MB
-  per language pair). Chrome's built-in translator, where available, has no such limit.
-- **Track info comes from three places**, tried in order: metadata inside the stream, the server's public
+  talk a day; automatic mode then tries the selected local model. Some Opus-MT language pairs
+  are unavailable. Chrome's built-in translator, where available, has no such limit.
+- **Track info** can come from the SomaFM feed, metadata inside the stream, the server's public
   status page (Icecast/SHOUTcast), then listen-and-match. HLS streams use their timed tags.
 - **AudD without a token** is a small daily trial; Aerial turns recognition off for the station when it is
   refused and says so.
 
-## What has and has not been run
+## Verification
 
-Verified here: the unit tests (`npm test`: buffer, skip/mute, pause, denoiser, tap, metadata parsing, ad
-logic, content tracking); the whole app in headless Chrome against a synthetic stream with every outside
-service mocked (smart and basic mode, buffer fill, pause/resume, reconnect after a dropped stream,
-translation fallback, advert skip and override); the relay server compiled and exercised as plain Java.
-
-Not verified here (no network access to them from the build sandbox): real stations and the live third-party
-APIs, real model downloads and inference, and the Android Gradle build. Expect to shake out details there;
-the Bandcamp search endpoint and fyyd response fields in particular are written from documentation memory.
+Run `npm test` with Node 24. The suite covers audio processing, playback, metadata, advert rules,
+offline caching, device recommendations and provider request and response formats with fixtures.
+The tests require no keys. Chromium smoke checks also exercised real Whisper Tiny, WavLM Base,
+Opus-MT English to French and YAMNet inference on CPU. Hosted presets still need live account
+verification. Device profiles are heuristics, and model performance varies with hardware.
 
 ## Layout
 

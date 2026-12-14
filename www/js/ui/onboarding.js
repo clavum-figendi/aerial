@@ -1,19 +1,22 @@
 // First run: three short steps, sensible defaults, nothing to sign up for.
 
-import { settings } from '../core/store.js';
+import { PROFILES } from '../core/models.js';
+import { settings, recommended, DEFAULTS } from '../core/store.js';
 import { html, $, LANGS, langName } from '../core/util.js';
 
 const PRESETS = {
-  full: { captions: true, translate: true, classifier: 'yamnet', recognizer: 'audd', denoise: 'auto', adMode: 'skip' },
+  full: { captions: DEFAULTS.captions, translate: true, classifier: DEFAULTS.classifier, recognizer: DEFAULTS.recognizer, denoise: 'auto', adMode: 'skip' },
   lite: { captions: false, translate: false, classifier: 'off', recognizer: 'off', denoise: 'off', adMode: 'skip' },
 };
 const CHOICES = [
-  ['full', 'Everything, on this device', 'Free and private. The first time someone speaks, a speech model of about 80 MB downloads once.'],
-  ['lite', 'Just the essentials', 'Song names as the station announces them, with links and lyrics. No downloads, easiest on battery and data.'],
+  ['full', `${PROFILES[recommended].label} · recommended`, recommended === 'saver'
+    ? 'No model downloads by default. Uses station titles and a simple audio detector. You can enable captions next.'
+    : `Whisper ${DEFAULTS.sttModel.split('-').at(-1)} downloads for local captions${DEFAULTS.diarize ? ', plus a separate speaker model' : ''}. AudD can receive song clips and MyMemory can receive caption text. No key needed.`],
+  ['lite', 'Just the essentials', 'Station titles only for recognition. No speech or detection models by default.'],
   ['own', 'Everything, with my own services', 'Same as the first, then opens Settings so you can plug in your own models, keys and endpoints.'],
 ];
 const CHECKS = [
-  ['captions', 'Caption speech', 'Talk, news and podcasts written out live, speakers told apart.'],
+  ['captions', 'Caption speech', 'Talk, news and podcasts written out live. Local models download on first use.'],
   ['translate', 'Translate other languages', 'Shown under the original as it is spoken.'],
   ['skipAds', 'Skip adverts', 'Jumps over what it can and stays quiet for the rest.'],
   ['denoise', 'Clean up noisy reception', 'Only steps in when there is hiss or static.'],
@@ -27,7 +30,7 @@ const dial = () => html`<svg class="ob-dial" viewBox="0 0 560 54" preserveAspect
 
 export function runOnboarding({ onDone }) {
   const root = $('#onboarding');
-  const draft = { preset: 'full', lang: LANGS.includes(settings.targetLang) ? settings.targetLang : 'en', captions: true, translate: true, skipAds: true, denoise: true };
+  const draft = { preset: 'full', lang: LANGS.includes(settings.targetLang) ? settings.targetLang : 'en', captions: DEFAULTS.captions, translate: true, skipAds: true, denoise: true };
   let step = 0;
 
   const steps = [
@@ -37,7 +40,7 @@ export function runOnboarding({ onDone }) {
       <p class="lede">Aerial plays any station and works out what's on. It names the song and finds it everywhere, captions and translates speech, cleans up noisy reception and cuts the adverts.</p>`,
     () => html`
       <h1 class="title">How much should it do?</h1>
-      <div class="choices">${CHOICES.map(([id, title, text]) => html`<button class="choice" type="button" data-preset="${id}" aria-pressed="${draft.preset === id}"><b>${title}</b><span>${text}</span></button>`)}</div>`,
+      <div class="choices">${CHOICES.map(([id, title, text]) => html`<button class="choice" type="button" data-preset="${id}" aria-pressed="${String(draft.preset === id)}"><b>${title}</b><span>${text}</span></button>`)}</div>`,
     () => html`
       <h1 class="title">Your language</h1>
       <select class="field" name="lang" aria-label="Your language">${LANGS.map((code) => [code, langName(code)]).sort((a, b) => a[1].localeCompare(b[1])).map(([code, name]) => html`<option value="${code}" ${code === draft.lang ? 'selected' : ''}>${name}</option>`)}</select>
@@ -74,7 +77,7 @@ export function runOnboarding({ onDone }) {
     if (preset) {
       draft.preset = preset.dataset.preset;
       const lite = draft.preset === 'lite';
-      Object.assign(draft, { captions: !lite, translate: !lite, denoise: !lite });
+      Object.assign(draft, { captions: !lite && (draft.preset === 'own' || DEFAULTS.captions), translate: !lite, denoise: !lite });
       render();
     } else if (go) {
       step += Number(go.dataset.go);

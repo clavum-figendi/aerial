@@ -1,5 +1,8 @@
 // Persistent settings, library (favourites/recents) and a tiny event bus.
 
+import { recommendDevice, tuning } from './models.js';
+
+export const recommended = recommendDevice(navigator);
 const listeners = new Map();
 export const bus = {
   on(type, fn) {
@@ -44,10 +47,10 @@ export const DEFAULTS = Object.freeze({
   denoise: 'auto',
   denoiseStrength: 0.6,
   // Content classification
-  classifier: 'yamnet',
+  classifier: recommended === 'saver' ? 'fast' : 'yamnet',
   classifierUrl: '',
   // Music recognition
-  recognizer: 'audd',
+  recognizer: recommended === 'saver' ? 'off' : 'audd',
   auddToken: '',
   acrHost: '',
   acrKey: '',
@@ -60,15 +63,15 @@ export const DEFAULTS = Object.freeze({
   podcastIndexKey: '',
   podcastIndexSecret: '',
   // Speech
-  captions: true,
+  captions: recommended !== 'saver',
   stt: 'local',
-  sttModel: 'onnx-community/whisper-base',
+  ...tuning(recommended),
   sttDevice: 'auto',
   sttUrl: 'https://api.groq.com/openai/v1',
   sttKey: '',
   sttRemoteModel: 'whisper-large-v3-turbo',
   sttLang: 'auto',
-  diarize: true,
+  captionWindow: '6',
   diarizeModel: 'Xenova/wavlm-base-plus-sv',
   diarizeThreshold: 0.8,
   // Translation
@@ -77,15 +80,24 @@ export const DEFAULTS = Object.freeze({
   myMemoryEmail: '',
   libreUrl: '',
   libreKey: '',
-  translateModel: 'auto',
   translatorUrl: '',
   // Optional language model (any OpenAI-compatible endpoint)
+  chatService: 'off',
+  judgeAds: true,
+  identifyProgrammes: true,
+  podcastSearch: 'all',
+  groqKey: '',
+  routerKey: '',
+  geminiKey: '',
+  openaiKey: '',
   llmUrl: '',
   llmKey: '',
   llmModel: '',
 });
 
 const saved = read('aerial.settings', {});
+// Older versions stored an endpoint and model without a provider selector.
+if (!saved.chatService && saved.llmUrl && saved.llmModel) saved.chatService = 'custom';
 /** Live settings object; assignments persist and broadcast `settings` with the changed key. */
 export const settings = new Proxy(
   { ...DEFAULTS, ...saved },

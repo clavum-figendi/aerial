@@ -60,8 +60,8 @@ class FFT {
  * and gains use decision-directed a-priori SNR to avoid musical noise.
  */
 class Denoiser {
-  constructor() {
-    const N = (this.N = 1024);
+  constructor(size) {
+    const N = (this.N = size);
     const H = (this.H = N / 4);
     const bins = (this.bins = N / 2 + 1);
     this.fft = new FFT(N);
@@ -193,9 +193,11 @@ class RadioProcessor extends AudioWorkletProcessor {
   hold({ on }) { this.held = on; }
   live() { this.read = Math.max(0, this.written - 128); this.priming = false; }
   seek({ t }) { this.read = Math.min(Math.max(t * sampleRate, this.written - this.capacity + 128, 0), Math.max(0, this.written - 128)); this.priming = false; }
-  denoise({ on, strength }) {
-    if (on) (this.denoiser ??= new Denoiser()).setStrength(strength);
-    else this.denoiser = null;
+  denoise({ on, strength, size }) {
+    if (!on) { this.denoiser = null; return; }
+    const n = [512, 2048].includes(size) ? size : 1024;
+    if (this.denoiser?.N !== n) this.denoiser = new Denoiser(n);
+    this.denoiser.setStrength(strength);
   }
 
   writeInput(left, right, n) {

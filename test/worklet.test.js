@@ -119,3 +119,14 @@ test('denoiser removes stationary hiss but keeps the tone', () => {
   assert.ok(reduction > 10, `noise reduced by ${reduction.toFixed(1)} dB`);
   assert.ok(toneLoss < 1.5, `tone lost ${toneLoss.toFixed(1)} dB`);
 });
+
+test('noise filter can switch window sizes during playback', () => {
+  const p = make();
+  for (const size of [512, 2048, 1024]) {
+    p.denoise({ on: true, strength: 0.5, size });
+    const output = run(p, 0.2, (i) => 0.1 * Math.sin(i * 0.1));
+    assert.equal(p.denoiser.N, size);
+    assert.ok(output.every(Number.isFinite));
+    assert.ok(power(output) > 0);
+  }
+});
